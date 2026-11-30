@@ -1,6 +1,6 @@
 ---
 name: "orchestrator"
-summary: "Execute a planned beads epic in waves: coder plus fast-review tier in worktrees via a workflow script, deferred findings caught by pipelined wave-end deep review and an epic-end deep sweep, then audits"
+summary: "Execute a planned beads epic in waves: coder plus fast-review tier in worktrees via a workflow script, deferred findings caught by threshold-gated deep review folded into the wave and an epic-end deep sweep, then audits"
 type: "process"
 description: "Load when the user wants to execute a planned epic — when they say 'orchestrate', 'execute this epic', 'run the tasks', 'kick off the epic', or 'run the plan'. Also load when the frontier of a beads epic is ready and the user wants autonomous execution. NOT for planning (see planner), NOT for brainstorming (see brainstorm), NOT for code review of a single PR. Requires the `workflow` tool (pi-dynamic-workflows) — stop if it is unavailable."
 metadata:
@@ -27,7 +27,7 @@ is final: do not work around it; record it for the summary's **Needs approval** 
 | Working branch | the user's current branch in `<repo>` (`git rev-parse --show-toplevel`); passed tickets land here |
 | Task worktree | `<repo>/.pi/worktrees/<task-id>` on branch `pi/wf/<task-id>`, cut from the working branch `HEAD` |
 | Wave script | saved workflow `orchestrator_wave` (source: `references/wave.js`) |
-| Strong-pass script | saved workflow `orchestrator_strong_pass` (source: `references/strong-pass.js`) — wave mode (delta, pipelined) and epic mode (final gate) |
+| Strong-pass script | saved workflow `orchestrator_strong_pass` (source: `references/strong-pass.js`) — wave mode (delta, folded into `orchestrator_wave` via `args.strong`) and epic mode (final gate) |
 | Audit script | saved workflow `orchestrator_audit` (source: `references/audit.js`) |
 | Agent profiles | `coder`, `correctness-reviewer`, `failure-path-reviewer`, `readability-reviewer`, `security-reviewer`, `ticket-auditor`, `epic-auditor` |
 | Model tiers | from the host's model map: `coder` and `deep-reviewer` on the strong model, `fast-reviewer` on the fast parallel model. The scripts pin tiers by name; never pin a model inline |
@@ -73,61 +73,73 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 6. **Worktrees:** for each ticket,
    `cd <repo> && git worktree add -B pi/wf/<task-id> .pi/worktrees/<task-id> HEAD` (`-B` resets a branch left by an
    earlier attempt); note the working-branch `HEAD` SHA as that task's `base`.
-7. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
+7. **Strong-pass trigger:** `HEAD=$(git -C <repo> rev-parse HEAD)` (step 6 cut the worktrees from this same `HEAD`).
+   `STRONG_SINCE` = the last SHA noted as `orchestrator strong=`, or `BASE`. The trigger fires when any of these holds
+   for `STRONG_SINCE..HEAD`:
+   - **counted lines >= 300.** Counted lines = sum of added + deleted from
+     `git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated)'`; binary rows (`-`) count 0.
+   - **landed tickets >= 3:** count the `landed <id>` epic notes after the last `orchestrator strong=` note.
+   - **a landing since then was deferred:** a `deferred findings:` epic note after the last `orchestrator strong=` note.
+
+   Data files are excluded by marking them `linguist-generated` in `~/.config/git/attributes` or
+   `<repo>/.git/info/attributes`, never in a committed `.gitattributes`.
+   Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Never
+   start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
+   uncovered commit.
+8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
    `workflow({ name: "orchestrator_wave", background: false, concurrency: 4, args: { tasks: [{ id, title, description,
-   acceptance, commitMessage, verify, worktreePath, branch, base }] } })`. `verify` is the command from the acceptance criteria
-   (tests/build), or empty. For integration retries, append the previous failure output to `description`.
-   **`concurrency: 4` is mandatory, never omit it.** A session left to its own choice once picked 1 and every reviewer ran
-   back-to-back — a 4-reviewer pass took 43 minutes instead of ~12, and the session imitated its own mistake for every
-   wave after. The fleet measured fine with four interleaved streams; there is nothing to protect.
-   A `null` entry in `results` (that task's agent call failed outright) maps back to its task by index: treat it as stuck.
-8. **Land** each `pass` **or `deferred`** result on the working branch, one at a time
+   acceptance, commitMessage, verify, worktreePath, branch, base }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
+   head: <HEAD> } } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**. `verify` is the
+   command from the acceptance criteria (tests/build), or empty. For integration retries, append the previous failure
+   output to `description`.
+   **Always pass `concurrency` explicitly:** 4 on lm-mstruble; MacStruble is capped at 2 by its settings. A session left
+   to its own choice once picked 1 and every reviewer ran back-to-back — a 4-reviewer pass took 43 minutes instead of
+   ~12. Do not raise it for pass-carrying waves: the nested strong pass takes the workflow slot the coder stagger
+   leaves idle.
+   The wave returns `{ results, strong, strongError }`. A `null` entry in `results` (that task's agent call failed
+   outright) maps back to its task by index: treat it as stuck.
+9. **Consume `result.strong`** (only when this wave carried a pass), after the wave returns and before any landing
+   decision is reported:
+   - **`null`:** do not move the pointer. Note `orchestrator strong failed: <strongError>` on the epic; the next
+     boundary checks the trigger again. After **2 consecutive failed passes** (two `orchestrator strong failed:` notes
+     with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run and rely on the
+     epic-end sweep.
+   - **Otherwise**, by severity:
+     - **critical → fix ticket first** in the next wave's candidates; set aside tickets that touch the same files
+       until the fix lands. Building on broken ground compounds. The pass ran inside this wave, so a critical finding
+       preempts the wave after the one that carried the pass — the same effective timing as the old background pass.
+     - **important → fix ticket:** normal candidate for the next wave.
+     - **suggestion → note** it on the epic; it never blocks.
+   - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> (clean | N findings)"` **before** this
+     wave's `landed <id>` notes: the trigger counts notes after the last `orchestrator strong=` note, and the pass
+     covers only commits up to `<head>`, so this wave's landings are uncovered and must count toward the next
+     boundary's trigger.
+10. **Land** each `pass` **or `deferred`** result on the working branch, one at a time
    (`deferred` = blocking findings survived the fast loop's one retry; the strong pass judges them — the commit body
    already lists them under "deferred to the strong pass"):
    - **Before the wave's first cherry-pick:** `git -C <repo> branch --show-current` must equal `BRANCH`, and
      `git -C <repo> status --porcelain --untracked-files=no` must be empty. If either check fails, land nothing: keep
-     the passed worktrees and `pi/wf/*` branches (skip step 10 for them), note `not landed: <reason>` on each ticket,
+     the passed worktrees and `pi/wf/*` branches (skip step 12 for them), note `not landed: <reason>` on each ticket,
      stop the run, and report the reason and the kept branches in the summary.
    - `git -C <repo> log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
      failure ("expected one commit, found N").
    - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>`.
    - **Conflict:** `git cherry-pick --abort`. **Verification fails:** `git reset --keep HEAD~1`.
-   - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 9).
+   - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
      Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
      next wave from the new `HEAD`, with the reason added to its description.
    - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
      `bd update <epic-id> --append-notes "landed <id> <short sha>"` (the audit covers only landed tickets). For a
      `deferred` result, also note `deferred findings: <one line>` on the epic — the strong pass owns them from here.
-9. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error — or a second integration
+11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error — or a second integration
    failure):
    `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
    and add it to the set-aside list. Only its dependents wait on it.
-10. **Clean up** every task of the wave as soon as it is decided (landed, stuck, or sent back for retry):
+12. **Clean up** every task of the wave as soon as it is decided (landed, stuck, or sent back for retry):
     `git -C <repo> worktree remove --force <repo>/.pi/worktrees/<task-id>` (untracked build output is expected), then
     `git -C <repo> branch -D pi/wf/<task-id>` — one branch per command (multi-branch deletes prompt). A stuck ticket's
     findings live in its notes; its branch is not kept.
-11. **Strong pass (wave mode), after every wave's tickets are decided:**
-   `STRONG_SINCE=$(last SHA noted as "orchestrator strong=", or BASE)` then
-   `workflow({ name: "orchestrator_strong_pass", background: true, args: { integrationPath: <repo>, mode: "wave", since: STRONG_SINCE } })`.
-   Note the runId it returns. Then record the SHA it will cover as pending:
-   `bd update <epic-id> --append-notes "orchestrator strong-pending <runId> since=$(git -C <repo> rev-parse HEAD)"`.
-   It runs pipelined with the next wave — do not wait for it. **Never rely on the result being delivered into the conversation: an orchestrator mid-wave is never idle and idle-delivery times out.**
-   **Retrieve the result yourself at every wave boundary** (step 1 of the next wave, before candidates):
-   ```bash
-   python3 -c '
-   import json,sys
-   for l in reversed(open(sys.argv[1]).readlines()):
-     d=json.loads(l); s=d.get("delta",{}).get("set",{})
-     if s.get("status")=="completed": print(json.dumps(s.get("result"))); break
-   ' ~/.pi/workflows/projects/*/runs/<runId>.events.jsonl
-   ```
-   No output or `running` → still going: proceed with the wave, check again at the next boundary. A result consumed:
-   - **critical finding → preempt:** create the fix ticket, put it first in this wave's candidates, and set aside
-     tickets that touch the same files until the fix lands. Building on broken ground compounds.
-   - **important finding → fix ticket:** normal candidate for the next wave.
-   - **suggestion → note** it on the epic; it never blocks.
-   Then convert the pending note: `bd update <epic-id> --append-notes "orchestrator strong=<sha> (clean | N findings)"`.
-12. Loop. No pauses or check-ins between waves.
+13. Loop. No pauses or check-ins between waves.
 
 **Stop early only for:** infrastructure failure (`workflow` tool missing, bd/git errors), all remaining tickets stuck or
 blocked, or acceptance criteria no reviewer can judge — flag that ticket and continue the rest.
@@ -142,10 +154,8 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    already landed → `bd close` it and note `landed <id>` on the epic. The ticket audit re-runs its verification.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
-5. **Strong-pass pointer:** the last `orchestrator strong=<sha>` note stands — the next wave-mode pass covers from
-   there. If the notes carry a `strong-pending <runId>`, retrieve that run's result first (step 11's journal command).
-   If commits landed that the recorded strong SHA does not cover, launch a wave-mode strong pass at Resume
-   instead of waiting for the next wave.
+5. **Strong-pass pointer:** the last `orchestrator strong=<sha>` note stands; commits it does not cover are counted
+   by the trigger at the next wave boundary (step 7).
 
 ## 3. Epic-end sweep, then Audit
 
@@ -154,7 +164,7 @@ With no runnable candidates left, run the final deep gate **before** the audit:
 `workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE } })`.
 
 - Clean (no blocking findings) → proceed to Audit.
-- Blocking findings → one fix ticket per finding (critical first), run them through waves 2–11 as a normal wave loop,
+- Blocking findings → one fix ticket per finding (critical first), run them through steps 1–13 of section 2 as a normal wave loop,
   then re-run the epic sweep. Converge or stop after **two** sweep rounds: surface the remaining findings to the user
   instead of grinding — they decide fix-vs-accept.
 
@@ -180,7 +190,7 @@ Epic <id> — <N> waves, <M> commits on <branch> since <BASE>
 Stuck: <id — last failure summary>
 Set aside: <id — submodule path / human task>
 Needs approval: <ticket — action that was denied or deferred, from child reports and denied integration commands>
-Strong passes: <N> wave passes (<range covered>), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
+Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` and `orchestrator strong failed:` notes), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
 Epic audit: missing [...], out of scope [...], contradicted [...]
 
 Review:  git diff origin/<branch>   (or git log --stat <BASE>..HEAD; each commit body carries its review summary)
@@ -201,6 +211,6 @@ Confirm `git -C <repo> worktree list` shows no `.pi/worktrees/` entries and `git
   text must not depend on ask-tier commands (push, `rm`, `ssh`, cluster writes).
 - **Findings severity:** in the fast loop, `critical` and `important` block and trigger exactly one retry (inside
   `wave.js`); whatever survives defers to the strong pass — `suggestion` never blocks and is listed in the commit body.
-  In the strong pass, `critical` preempts the next wave's queue and `important` becomes a fix ticket.
+  In the strong pass, `critical` preempts the wave after the one that carried the pass and `important` becomes a fix ticket.
 - **Commit subjects** describe the change, never the process ("address review findings"). The body is the review summary.
-- **Never drop `concurrency: 4`** from the wave call, and never pin models inline — tiers come from the host's model map.
+- **Never omit `concurrency`** from the wave call (4 on lm-mstruble, 2 on MacStruble), and never pin models inline — tiers come from the host's model map.

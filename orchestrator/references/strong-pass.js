@@ -10,17 +10,22 @@ export const meta = {
 // so it sees cross-task issues no per-task reviewer can — the l7j epic's real
 // blockers surfaced exactly here, after every per-task pass had waved them through.
 //
-// mode "wave": one correctness-domain reviewer on `since..HEAD` (since = the SHA
-//   recorded as the last strong pass, or the epic BASE). Focuses on the delta;
-//   earlier waves' settled ground is not re-litigated. Runs pipelined with the
-//   next wave (background: true): findings are not urgent — the fast loop already
+// mode "wave": one correctness-domain reviewer on `since..head` (since = the SHA
+//   recorded as the last strong pass, or the epic BASE; head = the SHA pinned by the
+//   caller, so a commit landing mid-review cannot move the range; falls back to HEAD
+//   when head is absent). Focuses on the delta; earlier waves' settled ground is not
+//   re-litigated. Runs nested inside the next orchestrator_wave call (args.strong),
+//   started before that wave's task chain so the deep reviewer takes the workflow slot
+//   the coder stagger leaves idle. Findings are not urgent — the fast loop already
 //   gated obvious bugs — EXCEPT critical, which preempts the candidate queue.
+//   Concurrency: the caller passes 4 on lm-mstruble and 2 on MacStruble.
 // mode "epic": all four reviewers over `base..HEAD` — the final gate before the
 //   audit. Run it with background: false and fix what it finds before auditing.
 //
-// args: { integrationPath, mode: "wave"|"epic", since, base }
+// args: { integrationPath, mode: "wave"|"epic", since, head, base }
 //   integrationPath: the repo checkout on the working branch (absolute).
 //   since (wave): last strong-pass SHA, or the epic BASE for the first pass.
+//   head (wave, optional): SHA to review up to; defaults to HEAD resolved at review time.
 //   base (epic): the epic's BASE SHA.
 
 const DEEP_TIER = "deep-reviewer";
@@ -51,14 +56,15 @@ const mode = args?.mode === "epic" ? "epic" : "wave";
 if (mode === "wave" && !args?.since) throw new Error("strong-pass.js: wave mode needs args.since (last strong SHA or BASE)");
 if (mode === "epic" && !args?.base) throw new Error("strong-pass.js: epic mode needs args.base (the epic BASE)");
 
-const range = mode === "epic" ? `${args.base}..HEAD` : `${args.since}..HEAD`;
+const waveEnd = args?.head ? String(args.head) : "HEAD";
+const range = mode === "epic" ? `${args.base}..HEAD` : `${args.since}..${waveEnd}`;
 
 const prompt =
   mode === "epic"
     ? `Deep review of a whole epic's integration branch.\n\nRepo: ${path}\nRange: \`git diff ${args.base}..HEAD\` in your working directory.\n` +
       `Judge the integrated result: does it hold together, do the parts agree, did anything land that contradicts the rest?\n` +
       `Ignore pre-existing issues outside the range. This is the final gate before the audit — be thorough in your own domain.`
-    : `Deep review of the delta since the last strong pass.\n\nRepo: ${path}\nRange: \`git diff ${args.since}..HEAD\` in your working directory.\n` +
+    : `Deep review of the delta since the last strong pass.\n\nRepo: ${path}\nRange: \`git diff ${range}\` in your working directory.\n` +
       `Focus on this delta and on how it interacts with what landed before it; earlier waves' ground was already strong-passed — do not re-litigate it.\n` +
       `Cross-task consistency, integration seams, and anything the per-task fast reviewers could not see are exactly yours.`;
 

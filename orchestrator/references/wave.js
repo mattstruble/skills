@@ -16,14 +16,27 @@ export const meta = {
 //   finishes, so one coder decodes at a time while the other task's fast review
 //   runs on the other card.
 // - "stuck" means infrastructure failure only; review-quality failures defer.
-// The caller MUST pass concurrency: 4 in the workflow call (see the orchestrator
-// SKILL.md): a session left to choose picked 1 once and every reviewer serialized.
+// - The previous wave's strong pass runs NESTED in this call (args.strong), not a separate
+//   detached run. It starts before the task chain so the deep reviewer takes a workflow
+//   slot the coder stagger leaves idle while coder 1 runs. A failed strong pass never
+//   fails the wave or changes a task verdict.
+// The caller MUST pass concurrency in the workflow call (see the orchestrator
+// SKILL.md): 4 on lm-mstruble, 2 on MacStruble. A session left to choose picked 1
+// once and every reviewer serialized.
 
-// args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base }] }
+// args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base }],
+//          strong?: { integrationPath, since, head } }   (all three required when strong is present)
+// Returns { results, strong, strongError }: strong is the strong-pass result, or null when absent or failed.
 // The orchestrator creates each worktree on `branch` from the working-branch HEAD `base`.
 // Behaviour lives in the agent profiles; prompts carry only task-specific fields.
 const tasks = Array.isArray(args?.tasks) ? args.tasks : [];
 if (tasks.length === 0) throw new Error("wave.js: args.tasks is empty");
+const strongArgs = args?.strong ?? null;
+if (strongArgs) {
+  for (const k of ["integrationPath", "since", "head"]) {
+    if (!strongArgs[k]) throw new Error(`wave.js: args.strong.${k} is required when args.strong is present`);
+  }
+}
 
 const REVIEWERS = ["correctness-reviewer", "failure-path-reviewer", "readability-reviewer", "security-reviewer"];
 const FAST_TIER = "fast-reviewer";
@@ -164,8 +177,24 @@ const launch = (t) => {
   return runTask(t, waitFor, () => release());
 };
 
+// Start the nested strong pass BEFORE the task chain so it claims the slot the coder stagger leaves idle.
+// The catch is attached at creation so an early rejection is never unhandled.
+let strongError = null;
+const strongPromise = strongArgs
+  ? workflow("orchestrator_strong_pass", {
+      integrationPath: strongArgs.integrationPath,
+      mode: "wave",
+      since: strongArgs.since,
+      head: strongArgs.head,
+    }).catch((e) => {
+      strongError = String(e?.message ?? e);
+      return null;
+    })
+  : Promise.resolve(null);
+
 // A task whose agent call fails outright (timeout, provider error) is reported as stuck, not dropped.
-const results = await parallel(
+const [results, strong] = await Promise.all([
+  parallel(
   tasks.map((t) => () =>
     launch(t).catch((e) => ({
       taskId: t.id,
@@ -178,5 +207,7 @@ const results = await parallel(
       report: `wave error: ${e?.message ?? e}`,
     })),
   ),
-);
-return { results };
+  ),
+  strongPromise,
+]);
+return { results, strong, strongError };

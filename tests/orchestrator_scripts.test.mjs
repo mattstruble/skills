@@ -1,0 +1,120 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REFS = join(dirname(fileURLToPath(import.meta.url)), "..", "orchestrator", "references");
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+
+// Scripts use top-level await, return and `export const meta`: strip `export` and wrap in an async function.
+function load(file) {
+  const src = readFileSync(join(REFS, file), "utf8").replace(/^export\s+/gm, "");
+  return new AsyncFunction("args", "agent", "parallel", "workflow", "log", src);
+}
+
+const verdict = { verdict: "LGTM", findings: [] };
+
+function harness({ workflowImpl } = {}) {
+  const calls = [];
+  const agent = async (prompt, opts = {}) => {
+    calls.push({ kind: "agent", prompt, opts });
+    return opts.schema ? verdict : `report:${opts.label}`;
+  };
+  const parallel = (fns) => Promise.all(fns.map((f) => f()));
+  const workflow = async (name, wfArgs) => {
+    calls.push({ kind: "workflow", name, args: wfArgs });
+    return workflowImpl ? workflowImpl(name, wfArgs) : { mode: "wave", findings: [], blocking: [] };
+  };
+  return { calls, agent, parallel, workflow, log: () => {} };
+}
+
+const run = (file, args, h) => load(file)(args, h.agent, h.parallel, h.workflow, h.log);
+
+const tasks = ["t1", "t2"].map((id) => ({
+  id,
+  title: id,
+  description: "d",
+  acceptance: "a",
+  commitMessage: `msg ${id}`,
+  verify: "true",
+  worktreePath: `/wt/${id}`,
+  branch: `b/${id}`,
+  base: "BASE",
+}));
+const strong = { integrationPath: "/repo", since: "aaa111", head: "bbb222" };
+
+test("wave without args.strong makes no workflow call", async () => {
+  const h = harness();
+  const out = await run("wave.js", { tasks }, h);
+  assert.equal(out.strong, null);
+  assert.equal(out.strongError, null);
+  assert.equal(out.results.length, 2);
+  assert.equal(h.calls.filter((c) => c.kind === "workflow").length, 0);
+});
+
+test("wave with args.strong starts the nested pass before the first coder call", async () => {
+  const h = harness();
+  const out = await run("wave.js", { tasks, strong }, h);
+  const wfIdx = h.calls.findIndex((c) => c.kind === "workflow");
+  const coderIdx = h.calls.findIndex((c) => c.kind === "agent" && c.opts.agentType === "coder");
+  assert.equal(wfIdx, 0);
+  assert.ok(wfIdx < coderIdx);
+  assert.equal(h.calls.filter((c) => c.kind === "workflow").length, 1);
+  assert.equal(h.calls[wfIdx].name, "orchestrator_strong_pass");
+  assert.deepEqual(h.calls[wfIdx].args, { integrationPath: "/repo", mode: "wave", since: "aaa111", head: "bbb222" });
+  assert.deepEqual(out.strong, { mode: "wave", findings: [], blocking: [] });
+  assert.equal(out.strongError, null);
+});
+
+test("a throwing nested workflow leaves task results unchanged", async () => {
+  const base = await run("wave.js", { tasks }, harness());
+  const h = harness({
+    workflowImpl: async () => {
+      throw new Error("boom");
+    },
+  });
+  const out = await run("wave.js", { tasks, strong }, h);
+  assert.equal(out.strong, null);
+  assert.equal(out.strongError, "boom");
+  assert.deepEqual(out.results, base.results);
+});
+
+test("an early-rejecting nested workflow does not leak an unhandled rejection", async () => {
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const h = harness({ workflowImpl: () => Promise.reject(new Error("early")) });
+    const out = await run("wave.js", { tasks, strong }, h);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(out.strongError, "early");
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("wave rejects an incomplete args.strong", async () => {
+  for (const k of ["integrationPath", "since", "head"]) {
+    const bad = { ...strong };
+    delete bad[k];
+    await assert.rejects(run("wave.js", { tasks, strong: bad }, harness()), new RegExp(`args\\.strong\\.${k}`));
+  }
+});
+
+test("strong-pass wave mode with head reviews since..head", async () => {
+  const h = harness();
+  const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "wave", since: "aaa111", head: "bbb222" }, h);
+  assert.equal(out.range, "aaa111..bbb222");
+  const prompts = h.calls.filter((c) => c.kind === "agent").map((c) => c.prompt);
+  assert.ok(prompts.length > 0);
+  for (const p of prompts) assert.ok(p.includes("aaa111..bbb222"));
+});
+
+test("strong-pass wave mode without head falls back to HEAD; epic is unchanged", async () => {
+  const w = await run("strong-pass.js", { integrationPath: "/repo", mode: "wave", since: "aaa111" }, harness());
+  assert.equal(w.range, "aaa111..HEAD");
+  const e = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "base0", head: "ignored" }, harness());
+  assert.equal(e.range, "base0..HEAD");
+});

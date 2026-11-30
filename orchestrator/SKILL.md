@@ -83,11 +83,12 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 
    Data files are excluded by marking them `linguist-generated` in `~/.config/git/attributes` or
    `<repo>/.git/info/attributes`, never in a committed `.gitattributes`.
-   Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Never
+   Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Skip
+   this check once 2 consecutive failed passes have stopped pass-carrying (step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
-   `workflow({ name: "orchestrator_wave", background: false, concurrency: 4, args: { tasks: [{ id, title, description,
+   `workflow({ name: "orchestrator_wave", background: false, concurrency: <4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
    head: <HEAD> } } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**. `verify` is the
    command from the acceptance criteria (tests/build), or empty. For integration retries, append the previous failure
@@ -100,14 +101,16 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    outright) maps back to its task by index: treat it as stuck.
 9. **Consume `result.strong`** (only when this wave carried a pass), after the wave returns and before any landing
    decision is reported:
-   - **`null`:** do not move the pointer. Note `orchestrator strong failed: <strongError>` on the epic; the next
+   - **`null`, or `strong.missing` non-empty** (the pass produced no reviewer verdict; `strongError` is then null,
+     so note the missing reviewer names instead): do not move the pointer. Note
+     `orchestrator strong failed: <strongError or missing reviewers>` on the epic; the next
      boundary checks the trigger again. After **2 consecutive failed passes** (two `orchestrator strong failed:` notes
      with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run and rely on the
      epic-end sweep.
    - **Otherwise**, by severity:
      - **critical → fix ticket first** in the next wave's candidates; set aside tickets that touch the same files
        until the fix lands. Building on broken ground compounds. The pass ran inside this wave, so a critical finding
-       preempts the wave after the one that carried the pass — the same effective timing as the old background pass.
+       preempts the wave after the one that carried the pass.
      - **important → fix ticket:** normal candidate for the next wave.
      - **suggestion → note** it on the epic; it never blocks.
    - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> (clean | N findings)"` **before** this
@@ -115,26 +118,26 @@ final summary gives the user the optional `git sign-unpushed` command for signin
      covers only commits up to `<head>`, so this wave's landings are uncovered and must count toward the next
      boundary's trigger.
 10. **Land** each `pass` **or `deferred`** result on the working branch, one at a time
-   (`deferred` = blocking findings survived the fast loop's one retry; the strong pass judges them — the commit body
-   already lists them under "deferred to the strong pass"):
-   - **Before the wave's first cherry-pick:** `git -C <repo> branch --show-current` must equal `BRANCH`, and
-     `git -C <repo> status --porcelain --untracked-files=no` must be empty. If either check fails, land nothing: keep
-     the passed worktrees and `pi/wf/*` branches (skip step 12 for them), note `not landed: <reason>` on each ticket,
-     stop the run, and report the reason and the kept branches in the summary.
-   - `git -C <repo> log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
-     failure ("expected one commit, found N").
-   - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>`.
-   - **Conflict:** `git cherry-pick --abort`. **Verification fails:** `git reset --keep HEAD~1`.
-   - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
-     Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
-     next wave from the new `HEAD`, with the reason added to its description.
-   - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
-     `bd update <epic-id> --append-notes "landed <id> <short sha>"` (the audit covers only landed tickets). For a
-     `deferred` result, also note `deferred findings: <one line>` on the epic — the strong pass owns them from here.
+    (`deferred` = blocking findings survived the fast loop's one retry; the strong pass judges them — the commit body
+    already lists them under "deferred to the strong pass"):
+    - **Before the wave's first cherry-pick:** `git -C <repo> branch --show-current` must equal `BRANCH`, and
+      `git -C <repo> status --porcelain --untracked-files=no` must be empty. If either check fails, land nothing: keep
+      the passed worktrees and `pi/wf/*` branches (skip step 12 for them), note `not landed: <reason>` on each ticket,
+      stop the run, and report the reason and the kept branches in the summary.
+    - `git -C <repo> log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
+      failure ("expected one commit, found N").
+    - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>`.
+    - **Conflict:** `git cherry-pick --abort`. **Verification fails:** `git reset --keep HEAD~1`.
+    - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
+      Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
+      next wave from the new `HEAD`, with the reason added to its description.
+    - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
+      `bd update <epic-id> --append-notes "landed <id> <short sha>"` (the audit covers only landed tickets). For a
+      `deferred` result, also note `deferred findings: <one line>` on the epic — the strong pass owns them from here.
 11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error — or a second integration
-   failure):
-   `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
-   and add it to the set-aside list. Only its dependents wait on it.
+    failure):
+    `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
+    and add it to the set-aside list. Only its dependents wait on it.
 12. **Clean up** every task of the wave as soon as it is decided (landed, stuck, or sent back for retry):
     `git -C <repo> worktree remove --force <repo>/.pi/worktrees/<task-id>` (untracked build output is expected), then
     `git -C <repo> branch -D pi/wf/<task-id>` — one branch per command (multi-branch deletes prompt). A stuck ticket's

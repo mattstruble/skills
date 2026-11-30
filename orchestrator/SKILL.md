@@ -48,15 +48,15 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    the epic audit then judges against the description and tickets only.
 2. **Clean tree:** `git -C <repo> status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
    to commit or stash: cherry-picks into a dirty checkout fail. Tell them not to edit the checkout during the run.
-3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them, run **Resume** below, then
-   continue with the waves (or straight to the epic-end sweep if nothing is runnable).
+3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them, run **Resume** below, then run
+   steps 6 and 7 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
 4. Otherwise `bd ready --parent <epic-id>`. Empty frontier: report the state (no children, all blocked, all closed) and stop.
 5. Record `BASE=$(git -C <repo> rev-parse HEAD)` and `BRANCH=$(git -C <repo> branch --show-current)`, then
    `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`.
 6. Submodule paths, once: `git config -f <repo>/.gitmodules --get-regexp '\.path$'` (missing file = none).
 7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md):
    `cmp -s ~/.pi/workflows/saved/orchestrator_wave.js <skill-dir>/references/wave.js && cmp -s ~/.pi/workflows/saved/orchestrator_strong_pass.js <skill-dir>/references/strong-pass.js`.
-   If the check fails, pass-carrying is off for the whole run: step 7 of each wave never sets `args.strong`, the
+   If the check fails, pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
    epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
    stale or missing". Tell the user once that a rebuild installs the current saved workflows.
 

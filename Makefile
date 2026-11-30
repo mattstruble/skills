@@ -11,3 +11,4 @@ check:
 	python3 scripts/check_routing.py
 	python3 scripts/check_lessons.py
 	python3 -m pytest -q tests
+	node --test tests/

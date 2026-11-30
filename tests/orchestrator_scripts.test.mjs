@@ -80,6 +80,15 @@ test("a throwing nested workflow leaves task results unchanged", async () => {
   assert.deepEqual(out.results, base.results);
 });
 
+test("a strong pass that resolves with no reviewer verdict is reported as failed", async () => {
+  const h = harness({
+    workflowImpl: async () => ({ missing: ["correctness-reviewer"], findings: [], blocking: [] }),
+  });
+  const out = await run("wave.js", { tasks, strong }, h);
+  assert.equal(out.strong, null);
+  assert.equal(out.strongError, "strong pass produced no reviewer verdict (missing: correctness-reviewer)");
+});
+
 test("an early-rejecting nested workflow does not leak an unhandled rejection", async () => {
   const unhandled = [];
   const onUnhandled = (e) => unhandled.push(e);

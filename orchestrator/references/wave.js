@@ -186,27 +186,35 @@ const strongPromise = strongArgs
       mode: "wave",
       since: strongArgs.since,
       head: strongArgs.head,
-    }).catch((e) => {
-      strongError = String(e?.message ?? e);
-      return null;
     })
+      .then((r) => {
+        // strong-pass.js reports a reviewer that produced no verdict in `missing`; wave mode runs one, so that is an unreviewed range.
+        if (r?.missing?.length > 0 && (r.findings?.length ?? 0) === 0) {
+          throw new Error(`strong pass produced no reviewer verdict (missing: ${r.missing.join(", ")})`);
+        }
+        return r;
+      })
+      .catch((e) => {
+        strongError = String(e?.message ?? e);
+        return null;
+      })
   : Promise.resolve(null);
 
 // A task whose agent call fails outright (timeout, provider error) is reported as stuck, not dropped.
 const [results, strong] = await Promise.all([
   parallel(
-  tasks.map((t) => () =>
-    launch(t).catch((e) => ({
-      taskId: t.id,
-      branch: t.branch,
-      verdict: "stuck",
-      retries: 0,
-      missingReviewers: [],
-      findings: [],
-      deferredFindings: [],
-      report: `wave error: ${e?.message ?? e}`,
-    })),
-  ),
+    tasks.map((t) => () =>
+      launch(t).catch((e) => ({
+        taskId: t.id,
+        branch: t.branch,
+        verdict: "stuck",
+        retries: 0,
+        missingReviewers: [],
+        findings: [],
+        deferredFindings: [],
+        report: `wave error: ${e?.message ?? e}`,
+      })),
+    ),
   ),
   strongPromise,
 ]);

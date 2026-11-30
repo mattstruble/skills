@@ -36,7 +36,8 @@ Pass **absolute** paths (`<repo>/.pi/worktrees/...`, `<repo>`) as `worktreePath`
 absolute. Run both scripts with `workflow({ name: "orchestrator_wave" | "orchestrator_audit", background: false, args })`
 so the result returns in the same turn. Call `workflow` directly as a tool, never from codemode: nested calls hide the
 workflow progress panel (guardrails blocks them). If the saved workflow is missing, pass the reference file's full text
-as `script` instead. Always write beads notes with `--append-notes` (`--notes` refuses to overwrite existing notes).
+as `script` instead; that fallback covers the outer calls only. Wave passes need both saved workflows, because
+`wave.js` calls `orchestrator_strong_pass` by name (Start step 7). Always write beads notes with `--append-notes` (`--notes` refuses to overwrite existing notes).
 
 Integration commits are unsigned (`-c commit.gpgsign=false`) so an unattended run never waits on a signing prompt; the
 final summary gives the user the optional `git sign-unpushed` command for signing before a push.
@@ -53,6 +54,11 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 5. Record `BASE=$(git -C <repo> rev-parse HEAD)` and `BRANCH=$(git -C <repo> branch --show-current)`, then
    `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`.
 6. Submodule paths, once: `git config -f <repo>/.gitmodules --get-regexp '\.path$'` (missing file = none).
+7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md):
+   `cmp -s ~/.pi/workflows/saved/orchestrator_wave.js <skill-dir>/references/wave.js && cmp -s ~/.pi/workflows/saved/orchestrator_strong_pass.js <skill-dir>/references/strong-pass.js`.
+   If the check fails, pass-carrying is off for the whole run: step 7 of each wave never sets `args.strong`, the
+   epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
+   stale or missing". Tell the user once that a rebuild installs the current saved workflows.
 
 ## 2. Each wave
 
@@ -84,7 +90,7 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    Data files are excluded by marking them `linguist-generated` in `~/.config/git/attributes` or
    `<repo>/.git/info/attributes`, never in a committed `.gitattributes`.
    Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Skip
-   this check once 2 consecutive failed passes have stopped pass-carrying (step 9). Never
+   this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it, step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
@@ -101,9 +107,9 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    outright) maps back to its task by index: treat it as stuck.
 9. **Consume `result.strong`** (only when this wave carried a pass), after the wave returns and before any landing
    decision is reported:
-   - **`null`, or `strong.missing` non-empty** (the pass produced no reviewer verdict; `strongError` is then null,
-     so note the missing reviewer names instead): do not move the pointer. Note
-     `orchestrator strong failed: <strongError or missing reviewers>` on the epic; the next
+   - **`strong` is `null` or the `strong` key is missing:** the pass failed or produced no reviewer verdict, and
+     `strongError` says which (absent when the key is missing). Do not move the pointer. Note
+     `orchestrator strong failed: <strongError, or "no strong key">` on the epic; the next
      boundary checks the trigger again. After **2 consecutive failed passes** (two `orchestrator strong failed:` notes
      with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run and rely on the
      epic-end sweep.

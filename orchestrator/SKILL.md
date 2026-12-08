@@ -82,13 +82,16 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 7. **Strong-pass trigger:** `HEAD=$(git -C <repo> rev-parse HEAD)` (step 6 cut the worktrees from this same `HEAD`).
    `STRONG_SINCE` = the last SHA noted as `orchestrator strong=`, or `BASE`. The trigger fires when any of these holds
    for `STRONG_SINCE..HEAD`:
-   - **counted lines >= 300.** Counted lines = sum of added + deleted from
-     `git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated)'`; binary rows (`-`) count 0.
+   - **counted lines >= 300.** Run exactly this command (substitute `<repo>` and `STRONG_SINCE`); it prints the counted lines:
+     ```bash
+     git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
+     ```
    - **landed tickets >= 3:** count the `landed <id>` epic notes after the last `orchestrator strong=` note.
    - **a landing since then was deferred:** a `deferred findings:` epic note after the last `orchestrator strong=` note.
 
-   Data files are excluded by marking them `linguist-generated` in `~/.config/git/attributes` or
-   `<repo>/.git/info/attributes`, never in a committed `.gitattributes`.
+   Test and test-data paths are marked `orchestrator-uncounted` and generated files `linguist-generated`, in
+   `~/.config/git/attributes` (written by dotfiles nix-darwin/home.nix) or `<repo>/.git/info/attributes`, never in a
+   committed `.gitattributes`.
    Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Skip
    this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it, step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every

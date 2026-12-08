@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -126,4 +128,32 @@ test("strong-pass wave mode without head falls back to HEAD; epic is unchanged",
   assert.equal(w.range, "aaa111..HEAD");
   const e = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "base0", head: "ignored" }, harness());
   assert.equal(e.range, "base0..HEAD");
+});
+
+test("step 7 counted-lines command skips uncounted paths and binary rows", () => {
+  const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
+  const blocks = [...skill.matchAll(/```bash\n[ \t]*(git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
+  assert.equal(blocks.length, 1);
+
+  const repo = mkdtempSync(join(tmpdir(), "orch-counted-"));
+  const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+  git("init", "-q");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.com");
+  git("config", "commit.gpgsign", "false");
+  writeFileSync(join(repo, ".git", "info", "attributes"), "tests/** orchestrator-uncounted\n");
+  const lines = (n) => Array.from({ length: n }, (_, i) => `l${i}\n`).join("");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const since = git("rev-parse", "HEAD").trim();
+  mkdirSync(join(repo, "src"));
+  mkdirSync(join(repo, "tests"));
+  writeFileSync(join(repo, "src", "a.py"), lines(10));
+  writeFileSync(join(repo, "tests", "test_a.py"), lines(20));
+  writeFileSync(join(repo, "blob.bin"), Buffer.from([0, 1, 2, 0, 255, 0]));
+  git("add", "src/a.py", "tests/test_a.py", "blob.bin");
+  git("commit", "-q", "-m", "add files");
+
+  const cmd = blocks[0][1].replaceAll("<repo>", JSON.stringify(repo)).replaceAll("STRONG_SINCE", since);
+  const out = execFileSync("sh", ["-c", cmd], { encoding: "utf8" });
+  assert.equal(out.trim(), "10");
 });

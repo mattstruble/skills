@@ -99,7 +99,9 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
    `workflow({ name: "orchestrator_wave", background: false, concurrency: <4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
-   head: <HEAD> } } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**. `verify` is the
+   head: <HEAD>, covers: [<ticket IDs>] } } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
+   `covers` is optional: the ticket IDs of the `landed <id>` epic notes after the last `orchestrator strong=` note, in
+   landing order (the notes step 7 counts); it only labels the carried pass in the wave UI. `verify` is the
    command from the acceptance criteria (tests/build), or empty. For integration retries, append the previous failure
    output to `description`.
    **Always pass `concurrency` explicitly:** 4 on lm-mstruble; MacStruble is capped at 2 by its settings. A session left

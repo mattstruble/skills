@@ -1,7 +1,7 @@
 export const meta = {
   name: "orchestrator_strong_pass",
   description: "Deep review of the integrated working branch: wave mode (one correctness reviewer on the delta since the last strong pass) or epic mode (all four reviewers over the whole base range)",
-  phases: [{ title: "Strong review" }],
+  phases: [{ title: "Strong review" }, { title: "Strong review (earlier landings)" }],
 };
 
 // The deep tier of the tiered review loop (wiki: decisions/2026-11-13-tiered-review-loop).
@@ -22,11 +22,12 @@ export const meta = {
 // mode "epic": all four reviewers over `base..HEAD` — the final gate before the
 //   audit. Run it with background: false and fix what it finds before auditing.
 //
-// args: { integrationPath, mode: "wave"|"epic", since, head, base }
+// args: { integrationPath, mode: "wave"|"epic", since, head, base, covers }
 //   integrationPath: the repo checkout on the working branch (absolute).
 //   since (wave): last strong-pass SHA, or the epic BASE for the first pass.
 //   head (wave, optional): SHA to review up to; defaults to HEAD resolved at review time.
 //   base (epic): the epic's BASE SHA.
+//   covers (wave, optional): ticket IDs landed since the last strong pass; only labels the reviewer. Non-arrays are ignored.
 
 const DEEP_TIER = "deep-reviewer";
 const REVIEWERS = ["correctness-reviewer", "failure-path-reviewer", "readability-reviewer", "security-reviewer"];
@@ -59,6 +60,15 @@ if (mode === "epic" && !args?.base) throw new Error("strong-pass.js: epic mode n
 const waveEnd = args?.head ? String(args.head) : "HEAD";
 const range = mode === "epic" ? `${args.base}..HEAD` : `${args.since}..${waveEnd}`;
 
+const short = (sha) => String(sha).slice(0, 7);
+const covers = Array.isArray(args?.covers) ? args.covers.map(String) : [];
+const coverLabel = covers.length > 2 ? `${covers.slice(0, 2).join(", ")} +${covers.length - 2}` : covers.join(", ");
+const label = (reviewer) =>
+  mode === "epic"
+    ? `${reviewer}:strong:${mode}:${range}`
+    : `${reviewer}:strong:landed${coverLabel ? ` ${coverLabel}` : ""} (${short(args.since)}..${short(waveEnd)})`;
+const phase = mode === "epic" ? "Strong review" : "Strong review (earlier landings)";
+
 const prompt =
   mode === "epic"
     ? `Deep review of a whole epic's integration branch.\n\nRepo: ${path}\nRange: \`git diff ${args.base}..HEAD\` in your working directory.\n` +
@@ -74,8 +84,8 @@ const runOne = (reviewer) =>
     cwd: path,
     tier: DEEP_TIER,
     schema: verdictSchema,
-    phase: "Strong review",
-    label: `${reviewer}:strong:${mode}:${range}`,
+    phase,
+    label: label(reviewer),
   }).catch(() => null);
 
 const reviewers = mode === "epic" ? REVIEWERS : ["correctness-reviewer"];

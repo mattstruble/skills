@@ -157,3 +157,51 @@ test("step 7 counted-lines command skips uncounted paths and binary rows", () =>
   const out = execFileSync("sh", ["-c", cmd], { encoding: "utf8" });
   assert.equal(out.trim(), "10");
 });
+
+const strongRun = async (extra) => {
+  const h = harness();
+  await run("strong-pass.js", { integrationPath: "/repo", mode: "wave", since: "aaa1111bbbb", head: "ccc2222dddd", ...extra }, h);
+  return h.calls.filter((c) => c.kind === "agent").map((c) => c.opts);
+};
+
+test("wave passes args.strong.covers through; absent covers runs without error", async () => {
+  const covers = ["a-1", "a-2"];
+  const h = harness();
+  await run("wave.js", { tasks, strong: { ...strong, covers } }, h);
+  assert.deepEqual(h.calls.find((c) => c.kind === "workflow").args.covers, covers);
+  const h2 = harness();
+  const out = await run("wave.js", { tasks, strong }, h2);
+  assert.equal(out.strongError, null);
+});
+
+test("strong-pass wave label names the covered tickets", async () => {
+  const [o] = await strongRun({ covers: ["a-1", "a-2", "a-3", "a-4"] });
+  assert.equal(o.label, "correctness-reviewer:strong:landed a-1, a-2 +2 (aaa1111..ccc2222)");
+  assert.equal(o.phase, "Strong review (earlier landings)");
+  const [two] = await strongRun({ covers: ["a-1", "a-2"] });
+  assert.equal(two.label, "correctness-reviewer:strong:landed a-1, a-2 (aaa1111..ccc2222)");
+  const [one] = await strongRun({ covers: ["a-1"] });
+  assert.equal(one.label, "correctness-reviewer:strong:landed a-1 (aaa1111..ccc2222)");
+});
+
+test("strong-pass wave label without usable covers, and HEAD fallback", async () => {
+  for (const extra of [{}, { covers: [] }, { covers: "a-1" }]) {
+    const [o] = await strongRun(extra);
+    assert.equal(o.label, "correctness-reviewer:strong:landed (aaa1111..ccc2222)");
+  }
+  const [h] = await strongRun({ head: undefined });
+  assert.equal(h.label, "correctness-reviewer:strong:landed (aaa1111..HEAD)");
+});
+
+test("strong-pass meta lists the carried phase; epic label and phase are unchanged", async () => {
+  const src = readFileSync(join(REFS, "strong-pass.js"), "utf8");
+  assert.ok(src.includes('{ title: "Strong review (earlier landings)" }'));
+  const h = harness();
+  await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "base0", covers: ["a-1"] }, h);
+  const opts = h.calls.filter((c) => c.kind === "agent").map((c) => c.opts);
+  assert.equal(opts.length, 4);
+  for (const o of opts) {
+    assert.equal(o.phase, "Strong review");
+    assert.ok(o.label.endsWith(":strong:epic:base0..HEAD"));
+  }
+});

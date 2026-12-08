@@ -25,7 +25,8 @@ export const meta = {
 // once and every reviewer serialized.
 
 // args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base }],
-//          strong?: { integrationPath, since, head } }   (all three required when strong is present)
+//          strong?: { integrationPath, since, head, covers? } }   (integrationPath, since, head required when strong is present;
+//          covers = ticket IDs landed since the last strong pass, optional, passed through to label the pass)
 // Returns { results, strong, strongError }: strong is the strong-pass result, or null when absent or failed.
 // The orchestrator creates each worktree on `branch` from the working-branch HEAD `base`.
 // Behaviour lives in the agent profiles; prompts carry only task-specific fields.
@@ -186,6 +187,7 @@ const strongPromise = strongArgs
       mode: "wave",
       since: strongArgs.since,
       head: strongArgs.head,
+      ...(strongArgs.covers !== undefined ? { covers: strongArgs.covers } : {}),
     })
       .then((r) => {
         // strong-pass.js reports a reviewer that produced no verdict in `missing`; wave mode runs one, so that is an unreviewed range.

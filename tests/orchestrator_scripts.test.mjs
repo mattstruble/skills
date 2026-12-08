@@ -132,7 +132,7 @@ test("strong-pass wave mode without head falls back to HEAD; epic is unchanged",
 
 test("step 7 counted-lines command skips uncounted paths and binary rows", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
-  const blocks = [...skill.matchAll(/```bash\n[ \t]*(git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
+  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
   assert.equal(blocks.length, 1);
 
   const repo = mkdtempSync(join(tmpdir(), "orch-counted-"));
@@ -154,8 +154,18 @@ test("step 7 counted-lines command skips uncounted paths and binary rows", () =>
   git("commit", "-q", "-m", "add files");
 
   const cmd = blocks[0][1].replaceAll("<repo>", JSON.stringify(repo)).replaceAll("STRONG_SINCE", since);
-  const out = execFileSync("sh", ["-c", cmd], { encoding: "utf8" });
+  const out = execFileSync("bash", ["-c", cmd], { encoding: "utf8" });
   assert.equal(out.trim(), "10");
+});
+
+test("step 7 counted-lines command exits non-zero when the revision does not exist", () => {
+  const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
+  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
+  assert.equal(blocks.length, 1);
+  const repo = mkdtempSync(join(tmpdir(), "orch-counted-bad-"));
+  execFileSync("git", ["-C", repo, "init", "-q"]);
+  const cmd = blocks[0][1].replaceAll("<repo>", JSON.stringify(repo)).replaceAll("STRONG_SINCE", "deadbeef");
+  assert.throws(() => execFileSync("bash", ["-c", cmd], { encoding: "utf8", stdio: "pipe" }), (e) => e.status !== 0);
 });
 
 const strongRun = async (extra) => {

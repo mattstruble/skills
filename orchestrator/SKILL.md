@@ -84,8 +84,11 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    for `STRONG_SINCE..HEAD`:
    - **counted lines >= 300.** Run exactly this command (substitute `<repo>` and `STRONG_SINCE`); it prints the counted lines:
      ```bash
-     git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
+     set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
      ```
+     If the command exits non-zero (a bad `STRONG_SINCE`, a wrong `<repo>`), the counted-lines condition counts as
+     met and the trigger fires: note `counted lines failed: <stderr first line>` on the epic. A missed deep pass is
+     worse than an extra one.
    - **landed tickets >= 3:** count the `landed <id>` epic notes after the last `orchestrator strong=` note.
    - **a landing since then was deferred:** a `deferred findings:` epic note after the last `orchestrator strong=` note.
 

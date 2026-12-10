@@ -160,7 +160,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    command from the acceptance criteria (tests/build), or empty. `labels` is the ticket's beads labels array; the fast
    tier runs correctness and failure-path reviewers on every ticket and adds the security reviewer only when `labels`
    includes `review:security`. Every fast reviewer that runs must return a verdict; one still missing after one rerun makes the task `deferred`
-   with a finding `<reviewer> produced no verdict`, so the strong pass covers it. The commit body lists the reviewers not run in the fast tier. For integration retries, append the previous failure
+   with a finding `<reviewer> produced no verdict`, so the strong pass covers it; real blocking findings from the other reviewers still get the single fix retry. If no fast reviewer returns a verdict, the task is `stuck`. The commit body lists the reviewers not run in the fast tier. For integration retries, append the previous failure
    output to `description`.
    **Always pass `concurrency` explicitly:** 4 on lm-mstruble; MacStruble is capped at 2 by its settings. A session left
    to its own choice once picked 1 and every reviewer ran back-to-back — a 4-reviewer pass took 43 minutes instead of
@@ -205,7 +205,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
     - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
       `bd update <epic-id> --append-notes "landed <id> <short sha>"` (a lane ticket: `landed <id> <short sha> lane=<name>`; the audit covers only landed tickets). For a
       `deferred` result, also note `deferred findings: <one line>` (lane ticket: add `lane=<name>`) on the epic — the strong pass owns them from here.
-11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error — or a second integration
+11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error, no fast reviewer returning a verdict — or a second integration
     failure):
     `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
     and add it to the set-aside list. Only its dependents wait on it.

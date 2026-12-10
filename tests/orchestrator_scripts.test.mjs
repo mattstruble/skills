@@ -316,6 +316,37 @@ test("a fast reviewer verdict missing after one rerun is not a pass", async () =
   assert.ok(bodyOf(h).includes("failure-path-reviewer produced no verdict"));
 });
 
+test("a missing reviewer plus a real blocking finding still triggers the fix retry", async () => {
+  const h = harness();
+  const agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (!opts.schema) return `report:${opts.label}`;
+    if (opts.agentType === "failure-path-reviewer") throw new Error("no verdict");
+    if (opts.label.endsWith(":p1")) return { ...verdict, findings: [{ severity: "important", description: "real bug" }] };
+    return verdict;
+  };
+  const out = await load("wave.js")({ tasks: [tasks[0]] }, agent, h.parallel, h.workflow, h.log);
+  const retry = h.calls.find((c) => c.opts.label === "coder:t1:retry1");
+  assert.ok(retry);
+  assert.ok(retry.prompt.includes("real bug"));
+  assert.ok(!retry.prompt.includes("produced no verdict"));
+  assert.equal(out.results[0].retries, 1);
+  assert.equal(out.results[0].verdict, "deferred");
+});
+
+test("no fast reviewer verdict at all is stuck", async () => {
+  const h = harness();
+  const agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (!opts.schema) return `report:${opts.label}`;
+    throw new Error("no verdict");
+  };
+  const out = await load("wave.js")({ tasks: [tasks[0]] }, agent, h.parallel, h.workflow, h.log);
+  assert.equal(out.results[0].verdict, "stuck");
+  assert.equal(out.results[0].retries, 0);
+  assert.deepEqual(out.results[0].missingReviewers, ["correctness-reviewer", "failure-path-reviewer"]);
+});
+
 test("SKILL.md passes labels and no longer describes four fast reviewers", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
   assert.ok(skill.includes("branch, base, labels }"));

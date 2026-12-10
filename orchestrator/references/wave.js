@@ -15,7 +15,7 @@ export const meta = {
 // - Code phases stagger across tasks: task N's coder starts when task N-1's coder
 //   finishes, so one coder decodes at a time while the other task's fast review
 //   runs on the other card.
-// - "stuck" means infrastructure failure only; review-quality failures defer.
+// - "stuck" means infrastructure failure only (including no fast reviewer returning a verdict); review-quality failures defer.
 // - The previous wave's strong pass runs NESTED in this call (args.strong), not a separate
 //   detached run. It starts before the task chain so the deep reviewer takes a workflow
 //   slot the coder stagger leaves idle while coder 1 runs. A failed strong pass never
@@ -162,10 +162,25 @@ async function runTask(t, waitFor, releaseNext) {
   releaseNext(); // the next coder may start; this task moves on to review
   let review = await reviewAll(t, report, 1);
   let retries = 0;
-  while (review.complete && blocking(review.findings).length > 0 && retries < MAX_RETRIES) {
+  // The retry fixes real findings whether or not every reviewer answered; `complete` only gates pass vs deferred.
+  const realBlocking = (r) => blocking(r.findings).filter((f) => !r.missing.includes(f.reviewer) || !f.description.endsWith("produced no verdict"));
+  while (realBlocking(review).length > 0 && retries < MAX_RETRIES) {
     retries++;
-    report = await coder(fixPrompt(blocking(review.findings)), `coder:${t.id}:retry${retries}`);
+    report = await coder(fixPrompt(realBlocking(review)), `coder:${t.id}:retry${retries}`);
     review = await reviewAll(t, report, retries + 1);
+  }
+  // No fast reviewer returned a verdict even after its rerun: infrastructure failure, not a deferral.
+  if (review.missing.length === review.reviewers.length) {
+    return {
+      taskId: t.id,
+      branch: t.branch,
+      verdict: "stuck",
+      retries,
+      missingReviewers: review.missing,
+      findings: review.findings,
+      deferredFindings: [],
+      report,
+    };
   }
   const blockers = blocking(review.findings);
   const passed = review.complete && blockers.length === 0;

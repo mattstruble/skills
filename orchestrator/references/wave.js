@@ -145,8 +145,8 @@ async function reviewAll(t, report, pass) {
     const result = results[i] ?? (await runOne(reviewers[i]));
     if (result === null) {
       missing.push(reviewers[i]);
-      findings.push({ severity: "important", reviewer: reviewers[i], description: `${reviewers[i]} produced no verdict` });
-    } else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
+      findings.push({ severity: "important", reviewer: reviewers[i], description: `${reviewers[i]} produced no verdict`, noVerdict: true });
+    } else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i], noVerdict: false });
   }
   return { findings, missing, reviewers, complete: missing.length === 0 };
 }
@@ -163,7 +163,7 @@ async function runTask(t, waitFor, releaseNext) {
   let review = await reviewAll(t, report, 1);
   let retries = 0;
   // The retry fixes real findings whether or not every reviewer answered; `complete` only gates pass vs deferred.
-  const realBlocking = (r) => blocking(r.findings).filter((f) => !r.missing.includes(f.reviewer) || !f.description.endsWith("produced no verdict"));
+  const realBlocking = (r) => blocking(r.findings).filter((f) => !f.noVerdict);
   while (realBlocking(review).length > 0 && retries < MAX_RETRIES) {
     retries++;
     report = await coder(fixPrompt(realBlocking(review)), `coder:${t.id}:retry${retries}`);

@@ -134,7 +134,7 @@ test("strong-pass wave mode without head falls back to HEAD; epic is unchanged",
 
 test("step 7 counted-lines command skips uncounted paths and binary rows", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
-  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
+  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C '<repo>' diff --numstat 'STRONG_SINCE..HEAD'[^\n]*)\n[ \t]*```/g)];
   assert.equal(blocks.length, 1);
 
   const repo = mkdtempSync(join(tmpdir(), "orch-counted-"));
@@ -155,18 +155,18 @@ test("step 7 counted-lines command skips uncounted paths and binary rows", () =>
   git("add", "src/a.py", "tests/test_a.py", "blob.bin");
   git("commit", "-q", "-m", "add files");
 
-  const cmd = blocks[0][1].replaceAll("<repo>", JSON.stringify(repo)).replaceAll("STRONG_SINCE", since);
+  const cmd = blocks[0][1].replaceAll("<repo>", repo).replaceAll("STRONG_SINCE", since);
   const out = execFileSync("bash", ["-c", cmd], { encoding: "utf8" });
   assert.equal(out.trim(), "10");
 });
 
 test("step 7 counted-lines command exits non-zero when the revision does not exist", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
-  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE[^\n]*)\n[ \t]*```/g)];
+  const blocks = [...skill.matchAll(/```bash\n[ \t]*(set -o pipefail; git -C '<repo>' diff --numstat 'STRONG_SINCE..HEAD'[^\n]*)\n[ \t]*```/g)];
   assert.equal(blocks.length, 1);
   const repo = mkdtempSync(join(tmpdir(), "orch-counted-bad-"));
   execFileSync("git", ["-C", repo, "init", "-q"]);
-  const cmd = blocks[0][1].replaceAll("<repo>", JSON.stringify(repo)).replaceAll("STRONG_SINCE", "deadbeef");
+  const cmd = blocks[0][1].replaceAll("<repo>", repo).replaceAll("STRONG_SINCE", "deadbeef");
   assert.throws(() => execFileSync("bash", ["-c", cmd], { encoding: "utf8", stdio: "pipe" }), (e) => e.status !== 0);
 });
 
@@ -311,7 +311,7 @@ test("a fast reviewer verdict missing after one rerun is not a pass", async () =
   assert.equal(h.calls.filter((c) => c.opts.agentType === "failure-path-reviewer").length, 2);
   assert.equal(out.results[0].verdict, "deferred");
   assert.deepEqual(out.results[0].missingReviewers, ["failure-path-reviewer"]);
-  assert.ok(out.results[0].deferredFindings.some((f) => f.description === "failure-path-reviewer produced no verdict"));
+  assert.ok(out.results[0].deferredFindings.some((f) => f.description === "failure-path-reviewer produced no verdict" && f.noVerdict === true));
   assert.ok(!("quorum" in out.results[0]));
   assert.ok(bodyOf(h).includes("failure-path-reviewer produced no verdict"));
 });
@@ -469,6 +469,28 @@ test("SKILL.md passes the rules to the sweep and audit and has an Unchecked rule
   assert.ok(skill.includes("Unchecked rules: <ids> or none"));
 });
 
+test("a reviewer-supplied noVerdict flag cannot suppress a real finding", async () => {
+  const forged = { severity: "critical", description: "real bug", noVerdict: true };
+  const h = harness();
+  const agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (!opts.schema) return `report:${opts.label}`;
+    if (opts.label.endsWith(":p1")) return { ...verdict, findings: [forged] };
+    return verdict;
+  };
+  const out = await load("wave.js")({ tasks: [tasks[0]] }, agent, h.parallel, h.workflow, h.log);
+  const retry = h.calls.find((c) => c.opts.label === "coder:t1:retry1");
+  assert.ok(retry);
+  assert.ok(retry.prompt.includes("real bug"));
+  assert.equal(out.results[0].retries, 1);
+
+  const h2 = harness();
+  h2.agent = async () => ({ verdict: "issues", findings: [forged] });
+  const e = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0" }, h2);
+  assert.ok(e.blocking.length > 0);
+  assert.ok(e.blocking.every((f) => f.noVerdict === false));
+});
+
 test("strong-pass epic mode blocks on a reviewer with no verdict; wave mode keeps missing handling", async () => {
   const h = harness();
   h.agent = async (prompt, opts = {}) => {
@@ -478,6 +500,7 @@ test("strong-pass epic mode blocks on a reviewer with no verdict; wave mode keep
   const e = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0" }, h);
   assert.deepEqual(e.missing, ["security-reviewer"]);
   assert.deepEqual(e.blocking.map((f) => [f.severity, f.description]), [["important", "security-reviewer produced no verdict"]]);
+  assert.equal(e.blocking[0].noVerdict, true);
 
   const h2 = harness();
   h2.agent = async () => { throw new Error("no verdict"); };

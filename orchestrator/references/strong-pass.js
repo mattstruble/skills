@@ -109,14 +109,14 @@ for (let i = 0; i < reviewers.length; i++) {
   const result = results[i] ?? (await runOne(reviewers[i])); // one re-run for a reviewer whose output never validated
   if (result === null) missing.push(reviewers[i]);
   else {
-    for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
+    for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i], noVerdict: false });
     const skipped = new Set(Array.isArray(result.unknown) ? result.unknown.map(String) : []);
     for (const c of constraints) if (!skipped.has(c.id)) checked.add(c.id);
   }
 }
 // A rule any reviewer checked is not unknown; with no verdicts at all, every rule is unchecked.
 // Epic mode is the final gate: a reviewer with no verdict blocks the sweep instead of passing silently.
-if (mode === "epic") for (const r of missing) findings.push({ severity: "important", description: `${r} produced no verdict`, reviewer: r });
+if (mode === "epic") for (const r of missing) findings.push({ severity: "important", description: `${r} produced no verdict`, reviewer: r, noVerdict: true });
 const unknown = constraints.map((c) => c.id).filter((id) => !checked.has(id));
 
 return {

@@ -55,7 +55,6 @@ backticks and `$(...)` as shell. Example: the user said ``don't run `rm` on $HOM
 bd update <epic-id> --append-notes 'constraint C4: Never run rm on $HOME. <- "don'\''t run `rm` on $HOME"'
 ```
 
-The other note examples below show the text only; apply this rule to each.
 
 **Lane names** match `^[A-Za-z0-9._-]+$`, in `orchestrator lane=<name>` notes and `repo:<name>` labels alike. Otherwise the
 lane note (or label) is ignored, and the epic gets `orchestrator lane rejected: <reason>`.
@@ -79,23 +78,27 @@ step 1 and, once step 5 has created the epic notes, note `orchestrator rotation 
 
 **Rotated session.** If the skill arguments contain `rotated-at=<HEAD> waves=<k>`, first check `<HEAD>` matches
 `^[0-9a-f]{7,40}$` and `<k>` matches `^[0-9]+$`; otherwise ignore the marker and treat the start as not rotated. Then run
-`bd update <epic-id> --append-notes "orchestrator rotated at <HEAD> after <k> waves"`, then continue with step 1 (the
+`bd update <epic-id> --append-notes 'orchestrator rotated at <HEAD> after <k> waves'`, then continue with step 1 (the
 epic notes hold `orchestrator base=`, so step 3 runs Resume).
 
 1. `bd show <epic-id>`: the description must link a plan or design note. If none, warn the user once and continue —
    the epic audit then judges against the description and tickets only.
 2. **Clean tree:** `git -C '<repo>' status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
    to commit or stash: cherry-picks into a dirty checkout fail. Tell them not to edit the checkout during the run.
+   Then, on an interactive (non-rotated) start, run
+   `bd update <epic-id> --append-notes 'orchestrator run started at <HEAD>'` (`<HEAD>` = `git -C '<repo>' rev-parse HEAD`). Run-state,
+   rotation and loop-guard notes (`pass-carrying off`, `rotation skipped`, `rotated at`) count only after the latest
+   such marker; with no marker (an older run), all of them count.
 3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them and the `orchestrator lane=` notes
    (step 8), run step 2's clean-tree check and step 8's lane base check in each lane's `path`, run **Resume** below, then run
    steps 6, 7 and 8 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
 4. Otherwise `bd ready --parent <epic-id>`. Empty frontier: report the state (no children, all blocked, all closed) and stop.
 5. Record `BASE=$(git -C '<repo>' rev-parse HEAD)` and `BRANCH=$(git -C '<repo>' branch --show-current)`, then
-   `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`, then the same way
+   `bd update <epic-id> --append-notes 'orchestrator base=<BASE> branch=<BRANCH>'`, then the same way
    `orchestrator concurrency=<n>` (wave step 8's value: 4 on lm-mstruble, 2 on MacStruble). Resume cannot rebuild it.
 6. Submodule paths, once: `git config -f '<repo>/.gitmodules' --get-regexp '\.path$'` (missing file = none).
 7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md; an interactive start always
-   re-runs it and ignores earlier `pass-carrying off` and `rotation skipped` notes, which belong to the run that wrote them):
+   re-runs it; the run marker from step 2 leaves earlier `pass-carrying off` and `rotation skipped` notes uncounted):
    `cmp -s ~/.pi/workflows/saved/orchestrator_wave.js <skill-dir>/references/wave.js && cmp -s ~/.pi/workflows/saved/orchestrator_strong_pass.js <skill-dir>/references/strong-pass.js`.
    If the check fails, note `orchestrator pass-carrying off: saved workflows stale or missing`; pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
    epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
@@ -124,9 +127,9 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    construction, deserialization, or network paths, unless it already has it. Planners follow the same convention: label such
    tickets `review:security` when creating them.
 2. **Submodule filter:** tickets naming paths inside a submodule (from Start step 6) are set aside, once:
-   `bd update <id> --append-notes "edits submodule <path>; run in the main checkout"`.
+   `bd update <id> --append-notes 'edits submodule <path>; run in the main checkout'`.
    **Lane filter:** a ticket labelled `repo:<name>` whose epic has no `lane=<name>` note is set aside, once:
-   `bd update <id> --append-notes "edits external repo <name>; no lane"`.
+   `bd update <id> --append-notes 'edits external repo <name>; no lane'`.
    Set-aside tickets stay in the list for the summary and are never re-noted.
    **No runnable candidates left → go to the epic-end sweep (section 3).**
 3. **File conflicts:** two candidates in the same lane naming the same file go in different waves (keep the first); candidates in different lanes never conflict. Tickets back for an
@@ -146,7 +149,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    notes. The trigger fires when any of these holds for `STRONG_SINCE..HEAD`:
    - **counted lines >= 300.** Run exactly this command (substitute `<repo>` and `STRONG_SINCE`); it prints the counted lines:
      ```bash
-     set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
+     set -o pipefail; git -C '<repo>' diff --numstat 'STRONG_SINCE..HEAD' -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
      ```
      If the command exits non-zero (a bad `STRONG_SINCE`, a wrong `<repo>`), the counted-lines condition counts as
      met and the trigger fires: note `counted lines failed: <stderr first line>` on the epic. A missed deep pass is
@@ -161,7 +164,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it for this lane, step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
-8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
+8. **Run the wave:** `bd update <id> --append-notes 'wave started: <commitMessage>'` for each ticket, then
    `workflow({ name: "orchestrator_wave", background: false, concurrency: <the `orchestrator concurrency=<n>` note; else 4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base, labels }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
    head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
@@ -195,7 +198,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
      - **important → fix ticket:** normal candidate for the next wave.
      A fix ticket from a lane's pass gets that lane's `repo:<name>` label (main lane: none).
      - **suggestion → note** it on the epic; it never blocks.
-   - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> lane=<name> (clean | N findings)"` (main lane: no `lane=`) **before** this
+   - Then note `bd update <epic-id> --append-notes 'orchestrator strong=<head> lane=<name> (clean | N findings)'` (main lane: no `lane=`) **before** this
      wave's `landed <id>` notes: the trigger counts the lane's notes after its last `orchestrator strong=` note, and the pass
      covers only commits up to `<head>`, so this wave's landings are uncovered and must count toward the next
      boundary's trigger.
@@ -206,33 +209,33 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
       `git -C '<repo>' status --porcelain --untracked-files=no` must be empty. If either check fails, land nothing: keep
       the passed worktrees and `pi/wf/*` branches (skip step 12 for them), note `not landed: <reason>` on each ticket,
       stop the run, and report the reason and the kept branches in the summary.
-    - `git -C '<repo>' log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
+    - `git -C '<repo>' log --oneline '<base>..pi/wf/<task-id>'` must show exactly one commit; otherwise it is an integration
       failure ("expected one commit, found N").
     - `git -C '<repo>' -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification as one command,
       `cd '<repo>' && <verify>` (`<repo>` is the lane's path; the bash tool does not keep `cd` between calls).
     - **Conflict:** `git -C '<repo>' cherry-pick --abort`. **Verification fails:** `git -C '<repo>' reset --keep HEAD~1`.
       Every landing command names its repo, so a lane ticket never touches the main lane's commits.
     - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
-      Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
+      Otherwise `bd update <id> --status open --append-notes 'integration retry 1: <reason>'` — it comes back in the
       next wave from the new `HEAD`, with the reason added to its description.
     - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
-      `bd update <epic-id> --append-notes "landed <id> <short sha>"` (a lane ticket: `landed <id> <short sha> lane=<name>`; the audit covers only landed tickets). For a
+      `bd update <epic-id> --append-notes 'landed <id> <short sha>'` (a lane ticket: `landed <id> <short sha> lane=<name>`; the audit covers only landed tickets). For a
       `deferred` result, also note `deferred findings: <one line>` (lane ticket: add `lane=<name>`) on the epic — the strong pass owns them from here.
 11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error, no fast reviewer returning a verdict — or a second integration
     failure):
-    `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
+    `bd update <id> --append-notes 'stuck: <failure summary>'`. Do not close; leave it in progress
     and add it to the set-aside list. Only its dependents wait on it.
 12. **Clean up** every task of the wave as soon as it is decided (landed, stuck, or sent back for retry):
     `git -C '<repo>' worktree remove --force '<repo>/.pi/worktrees/<task-id>'` (untracked build output is expected), then
     `git -C '<repo>' branch -D pi/wf/<task-id>` — one branch per command (multi-branch deletes prompt). A stuck ticket's
     findings live in its notes; its branch is not kept.
 13. **Rotate, then loop.** If this session has completed at least one wave and `rotation skipped: prefix too large`
-    is not noted, call `session_rotate({ kickoff: "/skill:orchestrator <epic-id> rotated-at=<HEAD> waves=<k>", minShare: 0.5 })`
+    is not counted (after the latest run marker), call `session_rotate({ kickoff: "/skill:orchestrator <epic-id> rotated-at=<HEAD> waves=<k>", minShare: 0.5 })`
     (`<HEAD>` = main lane `HEAD`, `<k>` = waves completed in this session) as the last action of the turn, unless the loop
     guard below applies. `not needed (...)`: continue with the next wave. Rotation requested: the run ends after the
     tool returns; write no note — the rotated session notes the marker. A failure arrives as a message in this session:
     note `orchestrator rotation failed: <error>` and continue here.
-    **Loop guard:** if the two latest `orchestrator rotated at` notes both say `after 1 waves` (or fewer), the prompt
+    **Loop guard:** if the two latest `orchestrator rotated at` notes after the latest run marker both say `after 1 waves` (or fewer), the prompt
     prefix alone is too large: note `rotation skipped: prefix too large` once, never call `session_rotate` again this
     run, and rely on pi_vcc compaction.
     No pauses or check-ins between waves.
@@ -257,8 +260,9 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    by the trigger at the next wave boundary (step 7).
 6. **Run state:** read `orchestrator concurrency=<n>` (the wave `concurrency`). Only when this session's kickoff has a valid
    `rotated-at=` marker (the same run continuing), also read `orchestrator pass-carrying off: <reason>` (pass-carrying stays
-   off, for that lane if the note has `lane=`; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
-   An interactive start ignores both notes and runs Start step 7's check.
+   off, for that lane if the note has `lane=`; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate),
+   only when they follow the latest `orchestrator run started at` note. An interactive start has just written that marker, so
+   it counts neither note and runs Start step 7's check.
 
 ## 3. Epic-end sweep, then Audit
 
@@ -267,11 +271,14 @@ With no runnable candidates left, run the final deep gate **before** the audit, 
 `workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE, constraints: CONSTRAINTS } })`. Omit `constraints` when `CONSTRAINTS` is empty.
 Each reviewer checks the diff against every rule; a violation is an `important` finding naming the rule id (a fix ticket like any other).
 The result's `unknown` lists rule ids no reviewer could check — collect them for **Unchecked rules** in the summary.
-A reviewer in `missing` (no verdict after one rerun) adds an `important` finding `<reviewer> produced no verdict` to
-`blocking`, so a sweep with a missing reviewer is not clean.
+A reviewer in `missing` (no verdict after one rerun) adds an `important` finding `<reviewer> produced no verdict`, marked
+`noVerdict: true`, to `blocking`, so a sweep with a missing reviewer is not clean. Never file a fix ticket for a `noVerdict`
+finding: a reviewer outage is not a coding task.
 
 - Clean (no blocking findings) → proceed to Audit.
-- Blocking findings → one fix ticket per finding (critical first; a lane's tickets get its `repo:<name>` label), run them through steps 1–13 of section 2 as a normal wave loop,
+- Only `noVerdict` blocking findings → re-run the sweep once; if a reviewer is still missing, proceed to Audit and report
+  `Sweep unreviewed: <reviewers>` in the summary.
+- Other blocking findings → one fix ticket per finding, skipping `noVerdict` ones (critical first; a lane's tickets get its `repo:<name>` label), run them through steps 1–13 of section 2 as a normal wave loop,
   then re-run the epic sweep. Converge or stop after **two** sweep rounds: surface the remaining findings to the user
   instead of grinding — they decide fix-vs-accept.
 
@@ -280,7 +287,7 @@ tickets: { id, title, acceptance, verify }], epic: { id, description, planPath }
 `landed <id>` on the epic, for that lane's tickets. Pass `lane` for every lane, the main lane included, whenever the epic has lane notes (`name` = `main` for the main lane;
 `tickets` = that lane's tickets, landed or not); omit it for a single-repo epic. The epic auditor then judges only that lane's tickets and treats other plan items as out of view, not missing.
 
-- A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes "audit: <evidence>"`). Report it; do not re-run.
+- A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes 'audit: <evidence>'`). Report it; do not re-run.
 - A ticket `unknown` or `epic: null`: the auditor produced no verdict — report it as unaudited; never reopen for it.
 - Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix. A `contradicted` item naming a rule id is a violated epic rule; report it as such.
 - `unknown` (top-level, rule ids the auditor could not check; all ids when the epic verdict is `null`): **Unchecked rules** = the ids unknown in every lane's sweep and audit `unknown` lists (a rule checked by any lane's sweep or audit counts as checked). Report them; never block on them.
@@ -302,6 +309,7 @@ Needs approval: <ticket — action that was denied or deferred, from child repor
 Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` and `orchestrator strong failed:` notes), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
 Epic audit: missing [...], out of scope [...], contradicted [...]
 Unchecked rules: <ids> or none
+Sweep unreviewed: <reviewers> (only when a sweep reviewer produced no verdict)
 
 Review:  git diff 'origin/<branch>'   (or git log --stat '<BASE>..HEAD'; each commit body carries its review summary)
 Undo:    git reset --keep '<BASE>'   (per lane: run in its path with its base)

@@ -292,9 +292,11 @@ test("commit body counts the reviewers that ran", async () => {
   const h2 = harness();
   await run("wave.js", { tasks: [tasks[0]] }, h2);
   assert.ok(bodyOf(h2).includes("Review: 2/2 reviewers passed after 0 retries"));
+  assert.ok(bodyOf(h2).includes("Not run in the fast tier: readability-reviewer, security-reviewer (strong pass)"));
   const h3 = harness();
   await run("wave.js", { tasks: [{ ...tasks[0], labels: ["review:security"] }] }, h3);
   assert.ok(bodyOf(h3).includes("Review: 3/3 reviewers passed after 0 retries"));
+  assert.ok(bodyOf(h3).includes("Not run in the fast tier: readability-reviewer (strong pass)"));
 });
 
 test("a fast reviewer verdict missing after one rerun is not a pass", async () => {
@@ -307,8 +309,11 @@ test("a fast reviewer verdict missing after one rerun is not a pass", async () =
   };
   const out = await load("wave.js")({ tasks: [tasks[0]] }, agent, h.parallel, h.workflow, h.log);
   assert.equal(h.calls.filter((c) => c.opts.agentType === "failure-path-reviewer").length, 2);
-  assert.notEqual(out.results[0].verdict, "pass");
+  assert.equal(out.results[0].verdict, "deferred");
   assert.deepEqual(out.results[0].missingReviewers, ["failure-path-reviewer"]);
+  assert.ok(out.results[0].deferredFindings.some((f) => f.description === "failure-path-reviewer produced no verdict"));
+  assert.ok(!("quorum" in out.results[0]));
+  assert.ok(bodyOf(h).includes("failure-path-reviewer produced no verdict"));
 });
 
 test("SKILL.md passes labels and no longer describes four fast reviewers", () => {

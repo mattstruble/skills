@@ -92,6 +92,10 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
 
 1. **Candidates:** `bd ready --parent <epic-id>` plus any tickets Resume returned to the queue, minus the set-aside list. Set aside `[human-task]`,
    `[research]`, `[brainstorming]`, `[prototype]` tickets.
+   **Security label:** before claiming, add `review:security` (`bd label add <id> review:security`) to any candidate whose
+   title, description or named files touch authentication, authorization, secrets or credentials, permissions, shell or command
+   construction, deserialization, or network paths, unless it already has it. Planners follow the same convention: label such
+   tickets `review:security` when creating them.
 2. **Submodule filter:** tickets naming paths inside a submodule (from Start step 6) are set aside, once:
    `bd update <id> --append-notes "edits submodule <path>; run in the main checkout"`.
    **Lane filter:** a ticket labelled `repo:<name>` whose epic has no `lane=<name>` note is set aside, once:
@@ -140,7 +144,8 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    landing order (the notes step 7 counts); it only labels the carried pass in the wave UI. `verify` is the
    command from the acceptance criteria (tests/build), or empty. `labels` is the ticket's beads labels array; the fast
    tier runs correctness and failure-path reviewers on every ticket and adds the security reviewer only when `labels`
-   includes `review:security`. Every fast reviewer that runs must return a verdict (one rerun, no quorum slack). For integration retries, append the previous failure
+   includes `review:security`. Every fast reviewer that runs must return a verdict; one still missing after one rerun makes the task `deferred`
+   with a finding `<reviewer> produced no verdict`, so the strong pass covers it. The commit body lists the reviewers not run in the fast tier. For integration retries, append the previous failure
    output to `description`.
    **Always pass `concurrency` explicitly:** 4 on lm-mstruble; MacStruble is capped at 2 by its settings. A session left
    to its own choice once picked 1 and every reviewer ran back-to-back — a 4-reviewer pass took 43 minutes instead of

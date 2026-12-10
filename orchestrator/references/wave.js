@@ -45,6 +45,7 @@ if (strongArgs) {
 // Measured: fast security blocked in 3% of reviews and was the sole blocker on 2 of 369 tickets.
 const BASE_REVIEWERS = ["correctness-reviewer", "failure-path-reviewer"];
 const SECURITY_LABEL = "review:security";
+const ALL_REVIEWERS = ["correctness-reviewer", "failure-path-reviewer", "readability-reviewer", "security-reviewer"];
 const reviewersFor = (t) => (Array.isArray(t.labels) && t.labels.includes(SECURITY_LABEL) ? [...BASE_REVIEWERS, "security-reviewer"] : BASE_REVIEWERS);
 const FAST_TIER = "fast-reviewer";
 const MAX_RETRIES = 1;
@@ -105,6 +106,7 @@ const commitBody = (t, review, blockers, retries) => {
     "",
     `Verification: ${t.verify || "none given"}`,
     `Review: ${review.reviewers.length - review.missing.length}/${review.reviewers.length} reviewers passed after ${retries} ${retries === 1 ? "retry" : "retries"}${missing}`,
+    `Not run in the fast tier: ${ALL_REVIEWERS.filter((r) => !review.reviewers.includes(r)).join(", ")} (strong pass)`,
     ...(blockers.length
       ? ["", "Blocking findings deferred to the strong pass:", ...blockers.map((f) => `- [${f.severity}] ${f.reviewer}${f.file ? ` ${f.file}:` : ""} ${f.description}`)]
       : []),
@@ -139,12 +141,14 @@ async function reviewAll(t, report, pass) {
   const findings = [];
   const missing = [];
   for (let i = 0; i < reviewers.length; i++) {
-    // A reviewer that returns no valid verdict is re-run once; a verdict still missing is not a pass (no slack).
+    // A reviewer that returns no valid verdict is re-run once; a verdict still missing is not a pass: the task defers.
     const result = results[i] ?? (await runOne(reviewers[i]));
-    if (result === null) missing.push(reviewers[i]);
-    else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
+    if (result === null) {
+      missing.push(reviewers[i]);
+      findings.push({ severity: "important", reviewer: reviewers[i], description: `${reviewers[i]} produced no verdict` });
+    } else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
   }
-  return { findings, missing, reviewers, quorum: missing.length === 0 };
+  return { findings, missing, reviewers, complete: missing.length === 0 };
 }
 
 // waitFor: resolved when the previous task's coder finished (the stagger gate).
@@ -158,20 +162,20 @@ async function runTask(t, waitFor, releaseNext) {
   releaseNext(); // the next coder may start; this task moves on to review
   let review = await reviewAll(t, report, 1);
   let retries = 0;
-  while (review.quorum && blocking(review.findings).length > 0 && retries < MAX_RETRIES) {
+  while (review.complete && blocking(review.findings).length > 0 && retries < MAX_RETRIES) {
     retries++;
     report = await coder(fixPrompt(blocking(review.findings)), `coder:${t.id}:retry${retries}`);
     review = await reviewAll(t, report, retries + 1);
   }
   const blockers = blocking(review.findings);
-  const passed = review.quorum && blockers.length === 0;
-  // Blocking findings that survive the retry (or a lost quorum) DEFER to the strong
-  // pass instead of burning more review rounds: the task still lands.
-  if (passed || review.quorum) report = await coder(messagePrompt(commitBody(t, review, blockers, retries)), `coder:${t.id}:message`);
+  const passed = review.complete && blockers.length === 0;
+  // Blocking findings that survive the retry, or a fast reviewer with no verdict, DEFER to the
+  // strong pass instead of burning more review rounds: the task still lands.
+  report = await coder(messagePrompt(commitBody(t, review, blockers, retries)), `coder:${t.id}:message`);
   return {
     taskId: t.id,
     branch: t.branch,
-    verdict: passed ? "pass" : review.quorum ? "deferred" : "stuck",
+    verdict: passed ? "pass" : "deferred",
     retries,
     missingReviewers: review.missing,
     findings: review.findings,

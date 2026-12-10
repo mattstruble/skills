@@ -24,7 +24,7 @@ export const meta = {
 // SKILL.md): 4 on lm-mstruble, 2 on MacStruble. A session left to choose picked 1
 // once and every reviewer serialized.
 
-// args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base }],
+// args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base, labels? }],   (labels: ticket labels; review:security adds the security reviewer)
 //          constraints?: [{ id, rule }],   (epic rules; each is listed in every coder prompt under "Rules for this epic")
 //          strong?: { integrationPath, since, head, covers? } }   (integrationPath, since, head required when strong is present;
 //          covers = ticket IDs landed since the last strong pass, optional, passed through to label the pass)
@@ -41,7 +41,11 @@ if (strongArgs) {
   }
 }
 
-const REVIEWERS = ["correctness-reviewer", "failure-path-reviewer", "readability-reviewer", "security-reviewer"];
+// Fast tier: correctness and failure-path always; security only for tickets labelled review:security.
+// Measured: fast security blocked in 3% of reviews and was the sole blocker on 2 of 369 tickets.
+const BASE_REVIEWERS = ["correctness-reviewer", "failure-path-reviewer"];
+const SECURITY_LABEL = "review:security";
+const reviewersFor = (t) => (Array.isArray(t.labels) && t.labels.includes(SECURITY_LABEL) ? [...BASE_REVIEWERS, "security-reviewer"] : BASE_REVIEWERS);
 const FAST_TIER = "fast-reviewer";
 const MAX_RETRIES = 1;
 const verdictSchema = {
@@ -100,7 +104,7 @@ const commitBody = (t, review, blockers, retries) => {
     t.acceptance,
     "",
     `Verification: ${t.verify || "none given"}`,
-    `Review: ${REVIEWERS.length - review.missing.length}/${REVIEWERS.length} reviewers passed after ${retries} ${retries === 1 ? "retry" : "retries"}${missing}`,
+    `Review: ${review.reviewers.length - review.missing.length}/${review.reviewers.length} reviewers passed after ${retries} ${retries === 1 ? "retry" : "retries"}${missing}`,
     ...(blockers.length
       ? ["", "Blocking findings deferred to the strong pass:", ...blockers.map((f) => `- [${f.severity}] ${f.reviewer}${f.file ? ` ${f.file}:` : ""} ${f.description}`)]
       : []),
@@ -120,7 +124,7 @@ const messagePrompt = (body) =>
 const blocking = (findings) => findings.filter((f) => f.severity !== "suggestion");
 
 async function reviewAll(t, report, pass) {
-  // A reviewer whose output never validates throws; treat it like a missing verdict so quorum decides.
+  // A reviewer whose output never validates throws; treat it like a missing verdict so the task cannot pass.
   const runOne = (reviewer) =>
     agent(reviewPrompt(t, report, pass), {
       agentType: reviewer,
@@ -130,16 +134,17 @@ async function reviewAll(t, report, pass) {
       phase: "Review",
       label: `${reviewer}:${t.id}:p${pass}`,
     }).catch(() => null);
-  const results = await parallel(REVIEWERS.map((r) => () => runOne(r)));
+  const reviewers = reviewersFor(t);
+  const results = await parallel(reviewers.map((r) => () => runOne(r)));
   const findings = [];
   const missing = [];
-  for (let i = 0; i < REVIEWERS.length; i++) {
-    // A reviewer that returns no valid verdict is re-run once; 3 of 4 verdicts are enough.
-    const result = results[i] ?? (await runOne(REVIEWERS[i]));
-    if (result === null) missing.push(REVIEWERS[i]);
-    else for (const f of result.findings) findings.push({ ...f, reviewer: REVIEWERS[i] });
+  for (let i = 0; i < reviewers.length; i++) {
+    // A reviewer that returns no valid verdict is re-run once; a verdict still missing is not a pass (no slack).
+    const result = results[i] ?? (await runOne(reviewers[i]));
+    if (result === null) missing.push(reviewers[i]);
+    else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
   }
-  return { findings, missing, quorum: missing.length <= 1 };
+  return { findings, missing, reviewers, quorum: missing.length === 0 };
 }
 
 // waitFor: resolved when the previous task's coder finished (the stagger gate).

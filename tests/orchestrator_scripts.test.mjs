@@ -241,7 +241,7 @@ test("wave retry message carries the rules too", async () => {
   const agent = async (prompt, opts = {}) => {
     h.calls.push({ kind: "agent", prompt, opts });
     if (!opts.schema) return `report:${opts.label}`;
-    return n++ < 4 ? blocked : verdict;
+    return n++ < 2 ? blocked : verdict;
   };
   await load("wave.js")({ tasks: [tasks[0]], constraints }, agent, h.parallel, h.workflow, h.log);
   const retry = h.calls.find((c) => c.opts.label === "coder:t1:retry1");
@@ -267,4 +267,51 @@ test("SKILL.md gives the worked constraint example and the mid-run rule", () => 
   assert.ok(skill.includes("orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>"));
   assert.ok(skill.includes("edits external repo <name>; no lane"));
   assert.ok(skill.includes("from the next wave"));
+});
+
+const reviewerCalls = (h) => h.calls.filter((c) => c.kind === "agent" && c.opts.schema).map((c) => c.opts.agentType);
+const bodyOf = (h) => h.calls.find((c) => c.opts.label === "coder:t1:message").prompt;
+
+test("wave without review:security runs exactly two fast reviewers", async () => {
+  for (const labels of [undefined, [], ["area:x"]]) {
+    const h = harness();
+    await run("wave.js", { tasks: [{ ...tasks[0], labels }] }, h);
+    assert.deepEqual(reviewerCalls(h), ["correctness-reviewer", "failure-path-reviewer"]);
+  }
+});
+
+test("wave with review:security runs exactly three fast reviewers", async () => {
+  const h = harness();
+  await run("wave.js", { tasks: [{ ...tasks[0], labels: ["area:x", "review:security"] }] }, h);
+  assert.deepEqual(reviewerCalls(h), ["correctness-reviewer", "failure-path-reviewer", "security-reviewer"]);
+});
+
+test("commit body counts the reviewers that ran", async () => {
+  const h2 = harness();
+  await run("wave.js", { tasks: [tasks[0]] }, h2);
+  assert.ok(bodyOf(h2).includes("Review: 2/2 reviewers passed after 0 retries"));
+  const h3 = harness();
+  await run("wave.js", { tasks: [{ ...tasks[0], labels: ["review:security"] }] }, h3);
+  assert.ok(bodyOf(h3).includes("Review: 3/3 reviewers passed after 0 retries"));
+});
+
+test("a fast reviewer verdict missing after one rerun is not a pass", async () => {
+  const h = harness();
+  const agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (!opts.schema) return `report:${opts.label}`;
+    if (opts.agentType === "failure-path-reviewer") throw new Error("no verdict");
+    return verdict;
+  };
+  const out = await load("wave.js")({ tasks: [tasks[0]] }, agent, h.parallel, h.workflow, h.log);
+  assert.equal(h.calls.filter((c) => c.opts.agentType === "failure-path-reviewer").length, 2);
+  assert.notEqual(out.results[0].verdict, "pass");
+  assert.deepEqual(out.results[0].missingReviewers, ["failure-path-reviewer"]);
+});
+
+test("SKILL.md passes labels and no longer describes four fast reviewers", () => {
+  const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
+  assert.ok(skill.includes("branch, base, labels }"));
+  assert.ok(skill.includes("review:security"));
+  assert.ok(!/3[- ]of[- ]4/.test(skill));
 });

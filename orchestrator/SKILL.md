@@ -121,10 +121,8 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
      Also pass it as `args.constraints` to the epic-end `orchestrator_strong_pass` and `orchestrator_audit` calls (section 3); the wave's fast reviewers never see it.
    - `orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>` notes give the lanes (see Layout). Run Start steps 2 and 6 in each lane's `path` too.
      **Lane base check**, at Start and Resume: each lane must satisfy `git -C '<path>' merge-base --is-ancestor '<base>' HEAD` and
-     `git -C '<path>' branch --show-current` equal to `<branch>`; otherwise stop and report the lane. On a fresh start, if the
-     lane's `HEAD` differs from `<base>`, note `orchestrator lane=<name> run-base=<sha>` (its current `HEAD`) and use it as that lane's `BASE`.
-     A lane whose note appears after the fresh start has no run-base yet: on whichever start, fresh or Resume, first sees the lane
-     without a run-base note, write that note (its current `HEAD`) the same way, so its `BASE` never falls back to a `base=` behind `HEAD`.
+     `git -C '<path>' branch --show-current` equal to `<branch>`; otherwise stop and report the lane. On a fresh start, for every accepted lane, note `orchestrator lane=<name> run-base=<sha>` (its current `HEAD`, even when it equals `<base>`) and use it as that lane's `BASE`.
+     On Resume, write that note the same way (its current `HEAD`) only for a lane first seen after the fresh start without a run-base note, so its `BASE` never falls back to a `base=` behind `HEAD`.
    - `intent: <short paragraph>` is context for you; do not pass it on.
 
 ## 2. Each wave

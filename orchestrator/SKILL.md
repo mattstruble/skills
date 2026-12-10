@@ -55,6 +55,10 @@ its first user turn, so this never repeats. If a rotation-failure message arrive
 step 1 and, once step 5 has created the epic notes, note `orchestrator rotation failed: <error>`. If `session_rotate` is not available, continue in this session and say so once
 (wave-boundary rotation below is then skipped too).
 
+**Rotated session.** If the skill arguments contain `rotated-at=<HEAD> waves=<k>`, first run
+`bd update <epic-id> --append-notes "orchestrator rotated at <HEAD> after <k> waves"`, then continue with step 1 (the
+epic notes hold `orchestrator base=`, so step 3 runs Resume).
+
 1. `bd show <epic-id>`: the description must link a plan or design note. If none, warn the user once and continue —
    the epic audit then judges against the description and tickets only.
 2. **Clean tree:** `git -C <repo> status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
@@ -187,13 +191,14 @@ step 1 and, once step 5 has created the epic notes, note `orchestrator rotation 
     `git -C <repo> branch -D pi/wf/<task-id>` — one branch per command (multi-branch deletes prompt). A stuck ticket's
     findings live in its notes; its branch is not kept.
 13. **Rotate, then loop.** If this session has completed at least one wave and `rotation skipped: prefix too large`
-    is not noted, call `session_rotate({ kickoff: "/skill:orchestrator <epic-id>", minShare: 0.5 })` as the last action of the turn,
-    unless the loop guard below applies. `not needed (...)`: continue with the next wave. Rotation requested: note
-    `orchestrator rotated at <HEAD>` (main lane `HEAD`) on the epic — the run ends after the tool returns — and take no
-    other action. A failure arrives as a message in this session: note `orchestrator rotation failed: <error>` and continue here.
-    **Loop guard:** if the two latest `orchestrator rotated at` notes have at most one wave between them (count the
-    `wave started:` note groups), the prompt prefix alone is too large: note `rotation skipped: prefix too large` once, never
-    call `session_rotate` again this run, and rely on pi_vcc compaction.
+    is not noted, call `session_rotate({ kickoff: "/skill:orchestrator <epic-id> rotated-at=<HEAD> waves=<k>", minShare: 0.5 })`
+    (`<HEAD>` = main lane `HEAD`, `<k>` = waves completed in this session) as the last action of the turn, unless the loop
+    guard below applies. `not needed (...)`: continue with the next wave. Rotation requested: the run ends after the
+    tool returns; write no note — the rotated session notes the marker. A failure arrives as a message in this session:
+    note `orchestrator rotation failed: <error>` and continue here.
+    **Loop guard:** if the two latest `orchestrator rotated at` notes both say `after 1 waves` (or fewer), the prompt
+    prefix alone is too large: note `rotation skipped: prefix too large` once, never call `session_rotate` again this
+    run, and rely on pi_vcc compaction.
     No pauses or check-ins between waves.
 
 **Stop early only for:** infrastructure failure (`workflow` tool missing, bd/git errors), all remaining tickets stuck or
@@ -201,8 +206,8 @@ blocked, or acceptance criteria no reviewer can judge — flag that ticket and c
 
 **Resume** (epic notes contain `orchestrator base=`): read `BRANCH` from the same note (older notes without it: use
 the current branch and note `orchestrator branch=<BRANCH>`).
-1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`): when the latest epic note is
-   `orchestrator rotated at <HEAD>`, remove them and their `pi/wf/*` branches without asking (the run is unattended).
+1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`): when this session's kickoff
+   contains `rotated-at=`, remove them and their `pi/wf/*` branches without asking (the run is unattended).
    Otherwise ask the user once whether another session is still running a wave for this epic. Yes → stop. No → remove them
    and their `pi/wf/*` branches (a crash left them).
 2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:`, `edits submodule` or `edits external repo <name>; no lane` stay set aside

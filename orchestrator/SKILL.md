@@ -49,6 +49,12 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 
 ## 1. Start
 
+**Fresh session.** Before step 1: if the session has a user turn before the turn that loaded this skill, call
+`session_rotate({ kickoff: "/skill:orchestrator <epic-id>", minShare: 0 })` and stop. The rotated session's kickoff is
+its first user turn, so this never repeats. If a rotation-failure message arrives in this session, continue here from
+step 1 and, once step 5 has created the epic notes, note `orchestrator rotation failed: <error>`. If `session_rotate` is not available, continue in this session and say so once
+(wave-boundary rotation below is then skipped too).
+
 1. `bd show <epic-id>`: the description must link a plan or design note. If none, warn the user once and continue —
    the epic audit then judges against the description and tickets only.
 2. **Clean tree:** `git -C <repo> status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
@@ -57,11 +63,12 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    steps 6, 7 and 8 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
 4. Otherwise `bd ready --parent <epic-id>`. Empty frontier: report the state (no children, all blocked, all closed) and stop.
 5. Record `BASE=$(git -C <repo> rev-parse HEAD)` and `BRANCH=$(git -C <repo> branch --show-current)`, then
-   `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`.
+   `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`, then the same way
+   `orchestrator concurrency=<n>` (wave step 8's value: 4 on lm-mstruble, 2 on MacStruble). Resume cannot rebuild it.
 6. Submodule paths, once: `git config -f <repo>/.gitmodules --get-regexp '\.path$'` (missing file = none).
 7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md):
    `cmp -s ~/.pi/workflows/saved/orchestrator_wave.js <skill-dir>/references/wave.js && cmp -s ~/.pi/workflows/saved/orchestrator_strong_pass.js <skill-dir>/references/strong-pass.js`.
-   If the check fails, pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
+   If the check fails, note `orchestrator pass-carrying off: saved workflows stale or missing`; pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
    epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
    stale or missing". Tell the user once that a rebuild installs the current saved workflows.
 8. **Rules and lanes**, once per run and again after Resume. Read the epic's notes:
@@ -119,7 +126,7 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
-   `workflow({ name: "orchestrator_wave", background: false, concurrency: <4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
+   `workflow({ name: "orchestrator_wave", background: false, concurrency: <the `orchestrator concurrency=<n>` note; else 4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base, labels }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
    head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
    A wave carries one pass: when several lanes fired, carry the first (`integrationPath` = that lane's path) and let the
@@ -142,8 +149,8 @@ final summary gives the user the optional `git sign-unpushed` command for signin
      `strongError` says which (absent when the key is missing). Do not move the pointer. Note
      `orchestrator strong failed: <strongError, or "no strong key">` on the epic; the next
      boundary checks the trigger again. After **2 consecutive failed passes** (two `orchestrator strong failed:` notes
-     with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run and rely on the
-     epic-end sweep.
+     with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run, note
+     `orchestrator pass-carrying off: 2 consecutive failed passes`, and rely on the epic-end sweep.
    - **Otherwise**, by severity:
      - **critical → fix ticket first** in the next wave's candidates; set aside tickets that touch the same files
        until the fix lands. Building on broken ground compounds. The pass ran inside this wave, so a critical finding
@@ -179,15 +186,25 @@ final summary gives the user the optional `git sign-unpushed` command for signin
     `git -C <repo> worktree remove --force <repo>/.pi/worktrees/<task-id>` (untracked build output is expected), then
     `git -C <repo> branch -D pi/wf/<task-id>` — one branch per command (multi-branch deletes prompt). A stuck ticket's
     findings live in its notes; its branch is not kept.
-13. Loop. No pauses or check-ins between waves.
+13. **Rotate, then loop.** If this session has completed at least one wave and `rotation skipped: prefix too large`
+    is not noted, call `session_rotate({ kickoff: "/skill:orchestrator <epic-id>", minShare: 0.5 })` as the last action of the turn,
+    unless the loop guard below applies. `not needed (...)`: continue with the next wave. Rotation requested: note
+    `orchestrator rotated at <HEAD>` (main lane `HEAD`) on the epic — the run ends after the tool returns — and take no
+    other action. A failure arrives as a message in this session: note `orchestrator rotation failed: <error>` and continue here.
+    **Loop guard:** if the two latest `orchestrator rotated at` notes have at most one wave between them (count the
+    `wave started:` note groups), the prompt prefix alone is too large: note `rotation skipped: prefix too large` once, never
+    call `session_rotate` again this run, and rely on pi_vcc compaction.
+    No pauses or check-ins between waves.
 
 **Stop early only for:** infrastructure failure (`workflow` tool missing, bd/git errors), all remaining tickets stuck or
 blocked, or acceptance criteria no reviewer can judge — flag that ticket and continue the rest.
 
 **Resume** (epic notes contain `orchestrator base=`): read `BRANCH` from the same note (older notes without it: use
 the current branch and note `orchestrator branch=<BRANCH>`).
-1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`), ask the user once whether another session
-   is still running a wave for this epic. Yes → stop. No → remove them and their `pi/wf/*` branches (a crash left them).
+1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`): when the latest epic note is
+   `orchestrator rotated at <HEAD>`, remove them and their `pi/wf/*` branches without asking (the run is unattended).
+   Otherwise ask the user once whether another session is still running a wave for this epic. Yes → stop. No → remove them
+   and their `pi/wf/*` branches (a crash left them).
 2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:`, `edits submodule` or `edits external repo <name>; no lane` stay set aside
    and are not noted again. A `no lane` ticket whose lane note has since appeared is a normal candidate again.
 3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C <repo> log --format=%s <BASE>..HEAD` (the ticket's lane)
@@ -196,6 +213,8 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    `resumeFromRunId` gains nothing here.
 5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (or `... lane=<name>`) note stands; commits it does not cover are counted
    by the trigger at the next wave boundary (step 7).
+6. **Run state:** read `orchestrator concurrency=<n>` (the wave `concurrency`), `orchestrator pass-carrying off: <reason>`
+   (pass-carrying stays off; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
 
 ## 3. Epic-end sweep, then Audit
 

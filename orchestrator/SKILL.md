@@ -64,7 +64,8 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    the epic audit then judges against the description and tickets only.
 2. **Clean tree:** `git -C <repo> status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
    to commit or stash: cherry-picks into a dirty checkout fail. Tell them not to edit the checkout during the run.
-3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them, run **Resume** below, then run
+3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them and the `orchestrator lane=` notes
+   (step 8), run step 2's clean-tree check in each lane's `path`, run **Resume** below, then run
    steps 6, 7 and 8 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
 4. Otherwise `bd ready --parent <epic-id>`. Empty frontier: report the state (no children, all blocked, all closed) and stop.
 5. Record `BASE=$(git -C <repo> rev-parse HEAD)` and `BRANCH=$(git -C <repo> branch --show-current)`, then
@@ -115,7 +116,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    earlier attempt; `<repo>` is the ticket's lane path); note that repo's `HEAD` SHA as the task's `base`.
 7. **Strong-pass trigger,** per lane that has tickets in this wave or landings since its last pass: `HEAD=$(git -C <repo> rev-parse HEAD)`
    (step 6 cut the worktrees from this same `HEAD`). `STRONG_SINCE` = the last SHA noted as `orchestrator strong=<sha>`
-   (main lane) or `orchestrator strong=<sha> lane=<name>`, or that lane's `BASE`. Count only that lane's landed tickets and
+   (main lane: notes without `lane=`; a lane pointer also matches that bare pattern, so skip notes with `lane=`) or `orchestrator strong=<sha> lane=<name>`, or that lane's `BASE`. Count only that lane's landed tickets and
    notes. The trigger fires when any of these holds for `STRONG_SINCE..HEAD`:
    - **counted lines >= 300.** Run exactly this command (substitute `<repo>` and `STRONG_SINCE`); it prints the counted lines:
      ```bash
@@ -124,14 +125,14 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
      If the command exits non-zero (a bad `STRONG_SINCE`, a wrong `<repo>`), the counted-lines condition counts as
      met and the trigger fires: note `counted lines failed: <stderr first line>` on the epic. A missed deep pass is
      worse than an extra one.
-   - **landed tickets >= 3:** count the `landed <id>` epic notes after the last `orchestrator strong=` note.
-   - **a landing since then was deferred:** a `deferred findings:` epic note after the last `orchestrator strong=` note.
+   - **landed tickets >= 3:** count the lane's `landed <id>` epic notes after its last `orchestrator strong=` note.
+   - **a landing since then was deferred:** a lane `deferred findings:` epic note after its last `orchestrator strong=` note.
 
    Test and test-data paths are marked `orchestrator-uncounted` and generated files `linguist-generated`, in
    `~/.config/git/attributes` (written by dotfiles nix-darwin/home.nix) or `<repo>/.git/info/attributes`, never in a
    committed `.gitattributes`.
    Passes carried by earlier waves are not re-run here; this step only decides whether *this* wave carries one. Skip
-   this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it, step 9). Never
+   this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it for this lane, step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
@@ -140,7 +141,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
    A wave carries one pass: when several lanes fired, carry the first (`integrationPath` = that lane's path) and let the
    others fire at the next boundary or the epic-end sweep. Omit `constraints` when `CONSTRAINTS` is empty.
-   `covers` is optional: the ticket IDs of the `landed <id>` epic notes after the last `orchestrator strong=` note, in
+   `covers` is optional: the ticket IDs of the carried lane's `landed <id>` epic notes after its last `orchestrator strong=` note, in
    landing order (the notes step 7 counts); it only labels the carried pass in the wave UI. `verify` is the
    command from the acceptance criteria (tests/build), or empty. `labels` is the ticket's beads labels array; the fast
    tier runs correctness and failure-path reviewers on every ticket and adds the security reviewer only when `labels`
@@ -157,10 +158,10 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    decision is reported:
    - **`strong` is `null` or the `strong` key is missing:** the pass failed or produced no reviewer verdict, and
      `strongError` says which (absent when the key is missing). Do not move the pointer. Note
-     `orchestrator strong failed: <strongError, or "no strong key">` on the epic; the next
-     boundary checks the trigger again. After **2 consecutive failed passes** (two `orchestrator strong failed:` notes
-     with no `orchestrator strong=` note after them), stop carrying the pass for the rest of the run, note
-     `orchestrator pass-carrying off: 2 consecutive failed passes`, and rely on the epic-end sweep.
+     `orchestrator strong failed: <strongError, or "no strong key">` on the epic (a lane pass: add ` lane=<name>`); the next
+     boundary checks the trigger again. After **2 consecutive failed passes** in a lane (two of its `orchestrator strong failed:` notes
+     with no `orchestrator strong=` note of that lane after them), stop carrying that lane's pass for the rest of the run, note
+     `orchestrator pass-carrying off: 2 consecutive failed passes` (a lane: add ` lane=<name>`), and rely on the epic-end sweep.
    - **Otherwise**, by severity:
      - **critical → fix ticket first** in the next wave's candidates; set aside tickets that touch the same files
        until the fix lands. Building on broken ground compounds. The pass ran inside this wave, so a critical finding
@@ -168,7 +169,7 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
      - **important → fix ticket:** normal candidate for the next wave.
      - **suggestion → note** it on the epic; it never blocks.
    - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> lane=<name> (clean | N findings)"` (main lane: no `lane=`) **before** this
-     wave's `landed <id>` notes: the trigger counts notes after the last `orchestrator strong=` note, and the pass
+     wave's `landed <id>` notes: the trigger counts the lane's notes after its last `orchestrator strong=` note, and the pass
      covers only commits up to `<head>`, so this wave's landings are uncovered and must count toward the next
      boundary's trigger.
 10. **Land** each `pass` **or `deferred`** result on its lane's working branch, one at a time
@@ -180,8 +181,10 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
       stop the run, and report the reason and the kept branches in the summary.
     - `git -C <repo> log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
       failure ("expected one commit, found N").
-    - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>` (the lane's path).
-    - **Conflict:** `git cherry-pick --abort`. **Verification fails:** `git reset --keep HEAD~1`.
+    - `git -C <repo> -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification as one command,
+      `cd <repo> && <verify>` (`<repo>` is the lane's path; the bash tool does not keep `cd` between calls).
+    - **Conflict:** `git -C <repo> cherry-pick --abort`. **Verification fails:** `git -C <repo> reset --keep HEAD~1`.
+      Every landing command names its repo, so a lane ticket never touches the main lane's commits.
     - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
       Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
       next wave from the new `HEAD`, with the reason added to its description.
@@ -223,10 +226,10 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    already landed → `bd close` it and note `landed <id> <short sha> lane=<name>` (main lane: `landed <id> <short sha>`) on the epic. The ticket audit re-runs its verification.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
-5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (or `... lane=<name>`) note stands; commits it does not cover are counted
+5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (main lane: without `lane=`; else `... lane=<name>`) note stands; commits it does not cover are counted
    by the trigger at the next wave boundary (step 7).
 6. **Run state:** read `orchestrator concurrency=<n>` (the wave `concurrency`), `orchestrator pass-carrying off: <reason>`
-   (pass-carrying stays off; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
+   (pass-carrying stays off, for that lane if the note has `lane=`; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
 
 ## 3. Epic-end sweep, then Audit
 
@@ -242,13 +245,14 @@ The result's `unknown` lists rule ids no reviewer could check — collect them f
   instead of grinding — they decide fix-vs-accept.
 
 Then, once per lane, `workflow({ name: "orchestrator_audit", background: false, args: { integrationPath: <repo>, base: BASE, tickets: [landed
-tickets: { id, title, acceptance, verify }], epic: { id, description, planPath }, constraints: CONSTRAINTS } })` (omit `constraints` when empty) — tickets = those noted
-`landed <id>` on the epic, for that lane's tickets.
+tickets: { id, title, acceptance, verify }], epic: { id, description, planPath }, lane: { name, tickets: [ids] }, constraints: CONSTRAINTS } })` (omit `constraints` when empty) — tickets = those noted
+`landed <id>` on the epic, for that lane's tickets. Pass `lane` for every lane, the main lane included, whenever the epic has lane notes (`name` = `main` for the main lane;
+`tickets` = that lane's tickets, landed or not); omit it for a single-repo epic. The epic auditor then judges only that lane's tickets and treats other plan items as out of view, not missing.
 
 - A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes "audit: <evidence>"`). Report it; do not re-run.
 - A ticket `unknown` or `epic: null`: the auditor produced no verdict — report it as unaudited; never reopen for it.
 - Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix. A `contradicted` item naming a rule id is a violated epic rule; report it as such.
-- `unknown` (top-level, rule ids the auditor could not check; all ids when the epic verdict is `null`): **Unchecked rules** = the ids in both this list and the sweep's `unknown` (a rule either one checked is checked). Report them; never block on them.
+- `unknown` (top-level, rule ids the auditor could not check; all ids when the epic verdict is `null`): **Unchecked rules** = the ids unknown in every lane's sweep and audit `unknown` lists (a rule checked by any lane's sweep or audit counts as checked). Report them; never block on them.
 
 ## 4. Summary
 

@@ -420,6 +420,17 @@ test("audit without a verdict marks every rule unknown; without constraints prom
   assert.ok(epicCall(plain).prompt.endsWith("- t1: T"));
 });
 
+test("audit with a lane arg scopes the epic auditor to the lane's tickets", async () => {
+  const h = harness();
+  await run("audit.js", { ...auditArgs, lane: { name: "api", tickets: ["t1"] } }, h);
+  const p = epicCall(h).prompt;
+  assert.ok(p.includes("lane `api` only") && p.includes("tickets: t1") && p.includes("out of view") && p.includes("`missing`"));
+  const plain = harness();
+  await run("audit.js", auditArgs, plain);
+  assert.ok(!epicCall(plain).prompt.includes("lane"));
+  assert.ok(!epicCall(plain).prompt.includes("out of view"));
+});
+
 test("SKILL.md passes the rules to the sweep and audit and has an Unchecked rules line", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
   assert.ok(skill.includes('mode: "epic", base: BASE, constraints: CONSTRAINTS'));

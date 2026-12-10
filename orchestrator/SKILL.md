@@ -123,6 +123,8 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
      **Lane base check**, at Start and Resume: each lane must satisfy `git -C '<path>' merge-base --is-ancestor '<base>' HEAD` and
      `git -C '<path>' branch --show-current` equal to `<branch>`; otherwise stop and report the lane. On a fresh start, if the
      lane's `HEAD` differs from `<base>`, note `orchestrator lane=<name> run-base=<sha>` (its current `HEAD`) and use it as that lane's `BASE`.
+     A lane whose note appears after the fresh start has no run-base yet: on whichever start, fresh or Resume, first sees the lane
+     without a run-base note, write that note (its current `HEAD`) the same way, so its `BASE` never falls back to a `base=` behind `HEAD`.
    - `intent: <short paragraph>` is context for you; do not pass it on.
 
 ## 2. Each wave
@@ -172,10 +174,16 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    this check when pass-carrying is off (the Start check failed, or 2 consecutive failed passes stopped it for this lane, step 9). Never
    start a wave only to carry a pass: with no runnable candidates, go to the epic-end sweep, which covers every
    uncovered commit.
-8. **Run the wave:** `bd update <id> --append-notes 'wave started: <commitMessage>'` for each ticket, then
-   `workflow({ name: "orchestrator_wave", background: false, concurrency: <the valid `orchestrator concurrency=<n>` note (Note values); else 4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
+8. **Run the wave:** `bd update <id> --append-notes 'wave started: <commitMessage>'` for each ticket, then call:
+
+   ```js
+   workflow({ name: "orchestrator_wave", background: false, concurrency: <n>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base, labels }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
-   head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
+   head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })
+   ```
+
+   `<n>` is the valid `orchestrator concurrency=<n>` note (Note values); else 4 on lm-mstruble | 2 on MacStruble.
+   Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
    A wave carries one pass: when several lanes fired, carry the first (`integrationPath` = that lane's path) and let the
    others fire at the next boundary or the epic-end sweep. Omit `constraints` when `CONSTRAINTS` is empty.
    `covers` is optional: the ticket IDs of the carried lane's `landed <id>` epic notes after its last `orchestrator strong=` note, in
@@ -318,7 +326,7 @@ Epic <id> — <N> waves, <M> commits on <branch> since <BASE>
 Stuck: <id — last failure summary>
 Set aside: <id — submodule path / human task / external repo without lane>
 Needs approval: <the `needs approval:` epic notes written after the latest `orchestrator run started at` note>
-Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` and `orchestrator strong failed:` notes), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
+Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` notes and the `orchestrator strong failed:` notes after the latest run marker), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
 Epic audit: missing [...], out of scope [...], contradicted [...]
 Unchecked rules: <ids> or none
 Sweep unreviewed: <reviewers> (from `orchestrator sweep unreviewed:` notes after the latest run marker; only when a sweep reviewer produced no verdict)

@@ -110,8 +110,9 @@ for (let i = 0; i < reviewers.length; i++) {
   if (result === null) missing.push(reviewers[i]);
   else {
     for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i], noVerdict: false });
-    const skipped = new Set(Array.isArray(result.unknown) ? result.unknown.map(String) : []);
-    for (const c of constraints) if (!skipped.has(c.id)) checked.add(c.id);
+    // An absent or non-array `unknown` fails closed: this reviewer checked no rule.
+    const skipped = Array.isArray(result.unknown) ? new Set(result.unknown.map(String)) : null;
+    for (const c of constraints) if (skipped && !skipped.has(c.id)) checked.add(c.id);
   }
 }
 // A rule any reviewer checked is not unknown; with no verdicts at all, every rule is unchecked.

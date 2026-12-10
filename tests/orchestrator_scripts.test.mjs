@@ -391,6 +391,19 @@ test("strong-pass result merges unknown lists; a rule any reviewer checked is no
   assert.deepEqual(out.unknown, ["C2"]);
 });
 
+test("strong-pass reviewer verdict without unknown marks every rule unknown for that reviewer", async () => {
+  for (const unknown of [undefined, "C1"]) {
+    const h = harness();
+    h.agent = async () => ({ verdict: "LGTM", findings: [], unknown });
+    const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0", constraints: rules }, h);
+    assert.deepEqual(out.unknown, rules.map((r) => r.id));
+  }
+  const h = harness();
+  h.agent = async (prompt, opts = {}) => ({ verdict: "LGTM", findings: [], ...(opts.agentType === "correctness-reviewer" ? { unknown: [] } : {}) });
+  const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0", constraints: rules }, h);
+  assert.deepEqual(out.unknown, []);
+});
+
 test("strong-pass without constraints: same prompts as before, empty unknown", async () => {
   const h = harness();
   const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0" }, h);
@@ -431,6 +444,18 @@ test("audit gives the epic auditor the rules and returns unknown", async () => {
   assert.ok(p.includes("`important` finding") && p.includes("rule id"));
   assert.ok(!h.calls.find((c) => c.opts.agentType === "ticket-auditor").prompt.includes("Rules for this epic"));
   assert.deepEqual(out.unknown, ["C3"]);
+});
+
+test("audit epic verdict without unknown marks every rule unknown", async () => {
+  for (const unknown of [undefined, "C2"]) {
+    const h = harness();
+    h.agent = async (prompt, opts = {}) => {
+      h.calls.push({ kind: "agent", prompt, opts });
+      return opts.agentType === "epic-auditor" ? { missing: [], outOfScope: [], contradicted: [], unknown } : { verdict: "met", evidence: "e" };
+    };
+    const out = await run("audit.js", { ...auditArgs, constraints: rules }, h);
+    assert.deepEqual(out.unknown, rules.map((r) => r.id));
+  }
 });
 
 test("audit without a verdict marks every rule unknown; without constraints prompt is unchanged", async () => {

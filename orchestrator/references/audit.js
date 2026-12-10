@@ -73,8 +73,9 @@ const epicResult = await agent(
   { agentType: "epic-auditor", cwd: integrationPath, tier: "epic-auditor", schema: epicSchema, label: `epic-audit:${epic.id}` },
 ).catch(() => null);
 
-const skipped = new Set(Array.isArray(epicResult?.unknown) ? epicResult.unknown.map(String) : []);
-const unknown = constraints.map((c) => c.id).filter((id) => !epicResult || skipped.has(id));
+// A missing verdict, or one whose `unknown` is absent or not an array, leaves every rule unchecked.
+const skipped = Array.isArray(epicResult?.unknown) ? new Set(epicResult.unknown.map(String)) : null;
+const unknown = constraints.map((c) => c.id).filter((id) => !skipped || skipped.has(id));
 
 // null = the auditor produced no verdict: missing coverage, never a negative finding.
 return {

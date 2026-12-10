@@ -55,7 +55,8 @@ its first user turn, so this never repeats. If a rotation-failure message arrive
 step 1 and, once step 5 has created the epic notes, note `orchestrator rotation failed: <error>`. If `session_rotate` is not available, continue in this session and say so once
 (wave-boundary rotation below is then skipped too).
 
-**Rotated session.** If the skill arguments contain `rotated-at=<HEAD> waves=<k>`, first run
+**Rotated session.** If the skill arguments contain `rotated-at=<HEAD> waves=<k>`, first check `<HEAD>` matches
+`^[0-9a-f]{7,40}$` and `<k>` matches `^[0-9]+$`; otherwise ignore the marker and treat the start as not rotated. Then run
 `bd update <epic-id> --append-notes "orchestrator rotated at <HEAD> after <k> waves"`, then continue with step 1 (the
 epic notes hold `orchestrator base=`, so step 3 runs Resume).
 
@@ -207,13 +208,14 @@ blocked, or acceptance criteria no reviewer can judge — flag that ticket and c
 **Resume** (epic notes contain `orchestrator base=`): read `BRANCH` from the same note (older notes without it: use
 the current branch and note `orchestrator branch=<BRANCH>`).
 1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`): when this session's kickoff
-   contains `rotated-at=`, remove them and their `pi/wf/*` branches without asking (the run is unattended).
-   Otherwise ask the user once whether another session is still running a wave for this epic. Yes → stop. No → remove them
-   and their `pi/wf/*` branches (a crash left them).
+   contains a valid `rotated-at=` marker (unattended), remove without asking only worktrees `<repo>/.pi/worktrees/<epic-id>.*` and
+   branches `pi/wf/<epic-id>.*`, in the main repo and each lane repo. Leave any other `.pi/worktrees/` entry in place and
+   report it once in an epic note. Otherwise (interactive start) ask the user once whether another session is still running a
+   wave for this epic. Yes → stop. No → remove them and their `pi/wf/*` branches (a crash left them).
 2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:`, `edits submodule` or `edits external repo <name>; no lane` stay set aside
    and are not noted again. A `no lane` ticket whose lane note has since appeared is a normal candidate again.
 3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C <repo> log --format=%s <BASE>..HEAD` (the ticket's lane)
-   already landed → `bd close` it and note `landed <id>` on the epic. The ticket audit re-runs its verification.
+   already landed → `bd close` it and note `landed <id> <short sha> lane=<name>` (main lane: `landed <id> <short sha>`) on the epic. The ticket audit re-runs its verification.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
 5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (or `... lane=<name>`) note stands; commits it does not cover are counted

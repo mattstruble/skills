@@ -32,6 +32,11 @@ is final: do not work around it; record it for the summary's **Needs approval** 
 | Agent profiles | `coder`, `correctness-reviewer`, `failure-path-reviewer`, `readability-reviewer`, `security-reviewer`, `ticket-auditor`, `epic-auditor` |
 | Model tiers | from the host's model map: `coder` and `deep-reviewer` on the strong model, `fast-reviewer` on the fast parallel model. The scripts pin tiers by name; never pin a model inline |
 
+**Lanes.** An epic may span repos. The main repo is the main lane. A note
+`orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>` on the epic defines another lane: its repo
+`<path>`, working branch `<branch>` and base `<sha>`. A ticket labelled `repo:<name>` runs in lane `<name>`; a ticket without
+a `repo:` label runs in the main lane. Everywhere below, a lane's ticket uses that lane's `<repo>` (= `<path>`), `BASE` and `BRANCH`.
+
 Pass **absolute** paths (`<repo>/.pi/worktrees/...`, `<repo>`) as `worktreePath` / `integrationPath`; agent `cwd` must be
 absolute. Run both scripts with `workflow({ name: "orchestrator_wave" | "orchestrator_audit", background: false, args })`
 so the result returns in the same turn. Call `workflow` directly as a tool, never from codemode: nested calls hide the
@@ -49,7 +54,7 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 2. **Clean tree:** `git -C <repo> status --porcelain --untracked-files=no` must be empty. Otherwise stop and ask the user
    to commit or stash: cherry-picks into a dirty checkout fail. Tell them not to edit the checkout during the run.
 3. If the epic notes contain `orchestrator base=`, you are resuming: read `BASE` from them, run **Resume** below, then run
-   steps 6 and 7 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
+   steps 6, 7 and 8 below, then continue with the waves (or straight to the epic-end sweep if nothing is runnable).
 4. Otherwise `bd ready --parent <epic-id>`. Empty frontier: report the state (no children, all blocked, all closed) and stop.
 5. Record `BASE=$(git -C <repo> rev-parse HEAD)` and `BRANCH=$(git -C <repo> branch --show-current)`, then
    `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`.
@@ -59,6 +64,16 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    If the check fails, pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
    epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
    stale or missing". Tell the user once that a rebuild installs the current saved workflows.
+8. **Rules and lanes**, once per run and again after Resume. Read the epic's notes:
+   - `constraint C<n>: <rule> <- "<quote>"` adds rule `C<n>`; `constraint C<m> replaces C<n>: <rule> <- "<quote>"` adds `C<m>`
+     and removes `C<n>`. Build `CONSTRAINTS` = the surviving `[{id, rule}]` in note order, quotes omitted. Example: notes
+     `constraint C1: Change only code this epic adds. <- "only updating the code that we're adding"`,
+     `constraint C2: Do not edit uv.lock files of other packages. <- "I don't think the uvlocks ... needed to be updated"`,
+     `constraint C3 replaces C1: Change only code this epic adds, and keep existing public names. <- "only public names"` give
+     `[{id:"C2", rule:"Do not edit uv.lock files of other packages."}, {id:"C3", rule:"Change only code this epic adds, and keep existing public names."}]`.
+     Pass it as `args.constraints` to every `orchestrator_wave` call; `wave.js` lists it in each coder prompt under "Rules for this epic".
+   - `orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>` notes give the lanes (see Layout). Run Start steps 2 and 6 in each lane's `path` too.
+   - `intent: <short paragraph>` is context for you; do not pass it on.
 
 ## 2. Each wave
 
@@ -66,9 +81,11 @@ final summary gives the user the optional `git sign-unpushed` command for signin
    `[research]`, `[brainstorming]`, `[prototype]` tickets.
 2. **Submodule filter:** tickets naming paths inside a submodule (from Start step 6) are set aside, once:
    `bd update <id> --append-notes "edits submodule <path>; run in the main checkout"`.
+   **Lane filter:** a ticket labelled `repo:<name>` whose epic has no `lane=<name>` note is set aside, once:
+   `bd update <id> --append-notes "edits external repo <name>; no lane"`.
    Set-aside tickets stay in the list for the summary and are never re-noted.
    **No runnable candidates left → go to the epic-end sweep (section 3).**
-3. **File conflicts:** two candidates naming the same file go in different waves (keep the first). Tickets back for an
+3. **File conflicts:** two candidates in the same lane naming the same file go in different waves (keep the first); candidates in different lanes never conflict. Tickets back for an
    integration retry run at most one per wave: they already collided once, and siblings retried together collide again.
    **Wave size: up to two tickets.** The wave script staggers their Code phases (the second coder starts when the first
    finishes), so one coder decodes at a time while the first task's fast review runs on the other model. Three or more
@@ -77,11 +94,12 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 5. **Commit message:** write one conventional-commit subject per ticket from its title and intent (git-commit skill rules:
    type(scope): imperative, lowercase, < 72 chars, no ticket IDs). `wave.js` adds the review summary as the body.
 6. **Worktrees:** for each ticket,
-   `cd <repo> && git worktree add -B pi/wf/<task-id> .pi/worktrees/<task-id> HEAD` (`-B` resets a branch left by an
-   earlier attempt); note the working-branch `HEAD` SHA as that task's `base`.
-7. **Strong-pass trigger:** `HEAD=$(git -C <repo> rev-parse HEAD)` (step 6 cut the worktrees from this same `HEAD`).
-   `STRONG_SINCE` = the last SHA noted as `orchestrator strong=`, or `BASE`. The trigger fires when any of these holds
-   for `STRONG_SINCE..HEAD`:
+   `git -C <repo> worktree add -B pi/wf/<task-id> .pi/worktrees/<task-id> HEAD` (`-B` resets a branch left by an
+   earlier attempt; `<repo>` is the ticket's lane path); note that repo's `HEAD` SHA as the task's `base`.
+7. **Strong-pass trigger,** per lane that has tickets in this wave or landings since its last pass: `HEAD=$(git -C <repo> rev-parse HEAD)`
+   (step 6 cut the worktrees from this same `HEAD`). `STRONG_SINCE` = the last SHA noted as `orchestrator strong=<sha>`
+   (main lane) or `orchestrator strong=<sha> lane=<name>`, or that lane's `BASE`. Count only that lane's landed tickets and
+   notes. The trigger fires when any of these holds for `STRONG_SINCE..HEAD`:
    - **counted lines >= 300.** Run exactly this command (substitute `<repo>` and `STRONG_SINCE`); it prints the counted lines:
      ```bash
      set -o pipefail; git -C <repo> diff --numstat STRONG_SINCE..HEAD -- ':(attr:!linguist-generated !orchestrator-uncounted)' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}'
@@ -102,7 +120,9 @@ final summary gives the user the optional `git sign-unpushed` command for signin
 8. **Run the wave:** `bd update <id> --append-notes "wave started: <commitMessage>"` for each ticket, then
    `workflow({ name: "orchestrator_wave", background: false, concurrency: <4 on lm-mstruble | 2 on MacStruble>, args: { tasks: [{ id, title, description,
    acceptance, commitMessage, verify, worktreePath, branch, base }], strong: { integrationPath: <repo>, since: STRONG_SINCE,
-   head: <HEAD>, covers: [<ticket IDs>] } } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
+   head: <HEAD>, covers: [<ticket IDs>] }, constraints: CONSTRAINTS } })`. Include `strong` only when step 7's trigger fired; **omit `args.strong` otherwise**.
+   A wave carries one pass: when several lanes fired, carry the first (`integrationPath` = that lane's path) and let the
+   others fire at the next boundary or the epic-end sweep. Omit `constraints` when `CONSTRAINTS` is empty.
    `covers` is optional: the ticket IDs of the `landed <id>` epic notes after the last `orchestrator strong=` note, in
    landing order (the notes step 7 counts); it only labels the carried pass in the wave UI. `verify` is the
    command from the acceptance criteria (tests/build), or empty. For integration retries, append the previous failure
@@ -127,27 +147,27 @@ final summary gives the user the optional `git sign-unpushed` command for signin
        preempts the wave after the one that carried the pass.
      - **important → fix ticket:** normal candidate for the next wave.
      - **suggestion → note** it on the epic; it never blocks.
-   - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> (clean | N findings)"` **before** this
+   - Then note `bd update <epic-id> --append-notes "orchestrator strong=<head> lane=<name> (clean | N findings)"` (main lane: no `lane=`) **before** this
      wave's `landed <id>` notes: the trigger counts notes after the last `orchestrator strong=` note, and the pass
      covers only commits up to `<head>`, so this wave's landings are uncovered and must count toward the next
      boundary's trigger.
-10. **Land** each `pass` **or `deferred`** result on the working branch, one at a time
+10. **Land** each `pass` **or `deferred`** result on its lane's working branch, one at a time
     (`deferred` = blocking findings survived the fast loop's one retry; the strong pass judges them — the commit body
     already lists them under "deferred to the strong pass"):
-    - **Before the wave's first cherry-pick:** `git -C <repo> branch --show-current` must equal `BRANCH`, and
+    - **Before the wave's first cherry-pick in each lane:** `git -C <repo> branch --show-current` must equal that lane's `BRANCH`, and
       `git -C <repo> status --porcelain --untracked-files=no` must be empty. If either check fails, land nothing: keep
       the passed worktrees and `pi/wf/*` branches (skip step 12 for them), note `not landed: <reason>` on each ticket,
       stop the run, and report the reason and the kept branches in the summary.
     - `git -C <repo> log --oneline <base>..pi/wf/<task-id>` must show exactly one commit; otherwise it is an integration
       failure ("expected one commit, found N").
-    - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>`.
+    - `cd <repo> && git -c commit.gpgsign=false cherry-pick pi/wf/<task-id>`, then the ticket's verification command in `<repo>` (the lane's path).
     - **Conflict:** `git cherry-pick --abort`. **Verification fails:** `git reset --keep HEAD~1`.
     - **Integration failure:** if the ticket's notes already contain `integration retry`, it is stuck (step 11).
       Otherwise `bd update <id> --status open --append-notes "integration retry 1: <reason>"` — it comes back in the
       next wave from the new `HEAD`, with the reason added to its description.
     - Success: `bd close <id> --reason "<one line: what landed, reviews passed>"` and
-      `bd update <epic-id> --append-notes "landed <id> <short sha>"` (the audit covers only landed tickets). For a
-      `deferred` result, also note `deferred findings: <one line>` on the epic — the strong pass owns them from here.
+      `bd update <epic-id> --append-notes "landed <id> <short sha>"` (a lane ticket: `landed <id> <short sha> lane=<name>`; the audit covers only landed tickets). For a
+      `deferred` result, also note `deferred findings: <one line>` (lane ticket: add `lane=<name>`) on the epic — the strong pass owns them from here.
 11. **Stuck** (`verdict: "stuck"` — infrastructure failure only: agent timeout, provider error — or a second integration
     failure):
     `bd update <id> --append-notes "stuck: <failure summary>"`. Do not close; leave it in progress
@@ -163,20 +183,20 @@ blocked, or acceptance criteria no reviewer can judge — flag that ticket and c
 
 **Resume** (epic notes contain `orchestrator base=`): read `BRANCH` from the same note (older notes without it: use
 the current branch and note `orchestrator branch=<BRANCH>`).
-1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/`, ask the user once whether another session
+1. **Live waves:** if any task worktrees exist under `<repo>/.pi/worktrees/` (any lane's `<repo>`), ask the user once whether another session
    is still running a wave for this epic. Yes → stop. No → remove them and their `pi/wf/*` branches (a crash left them).
-2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:` or `edits submodule` stay set aside
-   and are not noted again.
-3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C <repo> log --format=%s <BASE>..HEAD`
+2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:`, `edits submodule` or `edits external repo <name>; no lane` stay set aside
+   and are not noted again. A `no lane` ticket whose lane note has since appeared is a normal candidate again.
+3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C <repo> log --format=%s <BASE>..HEAD` (the ticket's lane)
    already landed → `bd close` it and note `landed <id>` on the epic. The ticket audit re-runs its verification.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
-5. **Strong-pass pointer:** the last `orchestrator strong=<sha>` note stands; commits it does not cover are counted
+5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (or `... lane=<name>`) note stands; commits it does not cover are counted
    by the trigger at the next wave boundary (step 7).
 
 ## 3. Epic-end sweep, then Audit
 
-With no runnable candidates left, run the final deep gate **before** the audit:
+With no runnable candidates left, run the final deep gate **before** the audit, once per lane (that lane's `<repo>` and `BASE`):
 
 `workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE } })`.
 
@@ -185,9 +205,9 @@ With no runnable candidates left, run the final deep gate **before** the audit:
   then re-run the epic sweep. Converge or stop after **two** sweep rounds: surface the remaining findings to the user
   instead of grinding — they decide fix-vs-accept.
 
-Then `workflow({ name: "orchestrator_audit", background: false, args: { integrationPath: <repo>, base: BASE, tickets: [landed
+Then, once per lane, `workflow({ name: "orchestrator_audit", background: false, args: { integrationPath: <repo>, base: BASE, tickets: [landed
 tickets: { id, title, acceptance, verify }], epic: { id, description, planPath } } })` — tickets = those noted
-`landed <id>` on the epic.
+`landed <id>` on the epic, for that lane's tickets.
 
 - A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes "audit: <evidence>"`). Report it; do not re-run.
 - A ticket `unknown` or `epic: null`: the auditor produced no verdict — report it as unaudited; never reopen for it.
@@ -205,22 +225,26 @@ Epic <id> — <N> waves, <M> commits on <branch> since <BASE>
 | <sha> | <id> | <title> | pass (retries: n; missing: reviewer?) | pass | met / not-met / unknown |
 
 Stuck: <id — last failure summary>
-Set aside: <id — submodule path / human task>
+Set aside: <id — submodule path / human task / external repo without lane>
 Needs approval: <ticket — action that was denied or deferred, from child reports and denied integration commands>
 Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` and `orchestrator strong failed:` notes), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
 Epic audit: missing [...], out of scope [...], contradicted [...]
 
 Review:  git diff origin/<branch>   (or git log --stat <BASE>..HEAD; each commit body carries its review summary)
-Undo:    git reset --keep <BASE>
+Undo:    git reset --keep <BASE>   (per lane: run in its path with its base)
 Sign:    git sign-unpushed   (optional, before you push)
 ```
 
 The run never pushes. List every **Needs approval** item, or write `none`.
 
-Confirm `git -C <repo> worktree list` shows no `.pi/worktrees/` entries and `git -C <repo> branch --list 'pi/wf/*'` is empty.
+Confirm `git -C <repo> worktree list` shows no `.pi/worktrees/` entries and `git -C <repo> branch --list 'pi/wf/*'` is empty, in every lane.
 
 ## Rules
 
+- **Mid-run guidance:** when the user gives guidance during a run, rewrite it as one rule, append
+  `constraint C<n>: <rule> <- "<quote>"` to the epic (next unused `n`; for a correction,
+  `constraint C<m> replaces C<n>: ...`), show the rule in your reply, and do not wait for approval. Rebuild `CONSTRAINTS`;
+  the rule applies from the next wave. A running wave keeps the rules it started with and is never stopped for it.
 - **Never run the `pi` binary** and never tell a subagent to.
 - **Children:** subagents load skill-router, guardrails, audit, rtk and pi-permission-system, but no MCP, codemode,
   or web tools. Put everything a coder needs in the ticket text. Deny rules hold in children, and an `ask` is denied

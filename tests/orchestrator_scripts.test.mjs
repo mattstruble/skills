@@ -215,3 +215,56 @@ test("strong-pass meta lists the carried phase; epic label and phase are unchang
     assert.ok(o.label.endsWith(":strong:epic:base0..HEAD"));
   }
 });
+
+const coderPrompts = (h) => h.calls.filter((c) => c.kind === "agent" && c.opts.agentType === "coder").map((c) => c.prompt);
+
+test("wave lists every constraint in each coder prompt under 'Rules for this epic'", async () => {
+  const constraints = [
+    { id: "C2", rule: "Do not edit uv.lock files of other packages." },
+    { id: "C3", rule: "Change only code this epic adds, and keep existing public names." },
+  ];
+  const h = harness();
+  await run("wave.js", { tasks, constraints }, h);
+  const prompts = coderPrompts(h);
+  assert.ok(prompts.length >= 4);
+  for (const p of prompts.filter((p) => !p.startsWith("Review passed"))) {
+    assert.ok(p.includes("Rules for this epic"));
+    for (const c of constraints) assert.ok(p.includes(`${c.id}: ${c.rule}`));
+  }
+});
+
+test("wave retry message carries the rules too", async () => {
+  const constraints = [{ id: "C1", rule: "Keep it small." }];
+  const blocked = { verdict: "FINDINGS", findings: [{ severity: "important", description: "x" }] };
+  let n = 0;
+  const h = harness();
+  const agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (!opts.schema) return `report:${opts.label}`;
+    return n++ < 4 ? blocked : verdict;
+  };
+  await load("wave.js")({ tasks: [tasks[0]], constraints }, agent, h.parallel, h.workflow, h.log);
+  const retry = h.calls.find((c) => c.opts.label === "coder:t1:retry1");
+  assert.ok(retry);
+  assert.ok(retry.prompt.includes("Rules for this epic:\nC1: Keep it small."));
+});
+
+test("wave without constraints builds the same coder prompt as before", async () => {
+  const base = harness();
+  await run("wave.js", { tasks }, base);
+  for (const extra of [{ constraints: [] }, { constraints: undefined }]) {
+    const h = harness();
+    await run("wave.js", { tasks, ...extra }, h);
+    assert.deepEqual(coderPrompts(h), coderPrompts(base));
+  }
+  for (const p of coderPrompts(base)) assert.ok(!p.includes("Rules for this epic"));
+  assert.ok(coderPrompts(base)[0].endsWith("\n\nCommit message for your single commit: msg t1"));
+});
+
+test("SKILL.md gives the worked constraint example and the mid-run rule", () => {
+  const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
+  assert.ok(skill.includes('[{id:"C2", rule:"Do not edit uv.lock files of other packages."}, {id:"C3", rule:"Change only code this epic adds, and keep existing public names."}]'));
+  assert.ok(skill.includes("orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>"));
+  assert.ok(skill.includes("edits external repo <name>; no lane"));
+  assert.ok(skill.includes("from the next wave"));
+});

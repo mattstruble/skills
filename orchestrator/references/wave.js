@@ -25,6 +25,7 @@ export const meta = {
 // once and every reviewer serialized.
 
 // args: { tasks: [{ id, title, description, acceptance, commitMessage, verify, worktreePath, branch, base }],
+//          constraints?: [{ id, rule }],   (epic rules; each is listed in every coder prompt under "Rules for this epic")
 //          strong?: { integrationPath, since, head, covers? } }   (integrationPath, since, head required when strong is present;
 //          covers = ticket IDs landed since the last strong pass, optional, passed through to label the pass)
 // Returns { results, strong, strongError }: strong is the strong-pass result, or null when absent or failed.
@@ -32,6 +33,7 @@ export const meta = {
 // Behaviour lives in the agent profiles; prompts carry only task-specific fields.
 const tasks = Array.isArray(args?.tasks) ? args.tasks : [];
 if (tasks.length === 0) throw new Error("wave.js: args.tasks is empty");
+const constraints = (Array.isArray(args?.constraints) ? args.constraints : []).filter((c) => c?.id && c?.rule);
 const strongArgs = args?.strong ?? null;
 if (strongArgs) {
   for (const k of ["integrationPath", "since", "head"]) {
@@ -71,11 +73,17 @@ const taskBlock = (t) =>
     t.verify ? `Verification command: ${t.verify}` : "Verification command: (none given; run the relevant tests)",
   ].join("\n\n");
 
-const coderPrompt = (t) => `${taskBlock(t)}\n\nCommit message for your single commit: ${t.commitMessage}`;
+// Empty when there are no rules, so the prompts stay unchanged.
+const rulesBlock = constraints.length
+  ? `\n\nRules for this epic:\n${constraints.map((c) => `${c.id}: ${c.rule}`).join("\n")}`
+  : "";
+
+const coderPrompt = (t) => `${taskBlock(t)}${rulesBlock}\n\nCommit message for your single commit: ${t.commitMessage}`;
 
 const fixPrompt = (findings) =>
   `Reviewers found blocking issues. Fix only these, re-run verification, and amend your single commit:\n\n` +
-  findings.map((f) => `- [${f.severity}] ${f.reviewer}${f.file ? ` ${f.file}` : ""}: ${f.description}`).join("\n");
+  findings.map((f) => `- [${f.severity}] ${f.reviewer}${f.file ? ` ${f.file}` : ""}: ${f.description}`).join("\n") +
+  rulesBlock;
 
 const reviewPrompt = (t, report, pass) =>
   `${taskBlock(t)}\n\nReview pass ${pass}. The change is \`git diff ${t.base}..${t.branch}\` in your working directory. ` +

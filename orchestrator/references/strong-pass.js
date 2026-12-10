@@ -115,6 +115,8 @@ for (let i = 0; i < reviewers.length; i++) {
   }
 }
 // A rule any reviewer checked is not unknown; with no verdicts at all, every rule is unchecked.
+// Epic mode is the final gate: a reviewer with no verdict blocks the sweep instead of passing silently.
+if (mode === "epic") for (const r of missing) findings.push({ severity: "important", description: `${r} produced no verdict`, reviewer: r });
 const unknown = constraints.map((c) => c.id).filter((id) => !checked.has(id));
 
 return {

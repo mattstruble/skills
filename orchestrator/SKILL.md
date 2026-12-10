@@ -44,6 +44,19 @@ workflow progress panel (guardrails blocks them). If the saved workflow is missi
 as `script` instead; that fallback covers the outer calls only. Wave passes need both saved workflows, because
 `wave.js` calls `orchestrator_strong_pass` by name (Start step 7). Always write beads notes with `--append-notes` (`--notes` refuses to overwrite existing notes).
 
+**Quoting notes.** Any note that carries user or label text (a constraint quote, a lane or repo name, an error message) is
+passed as a single-quoted argument, with each embedded single quote written as `'\''`. Double-quoted text would run
+backticks and `$(...)` as shell. Example: the user said ``don't run `rm` on $HOME``, so
+
+```bash
+bd update <epic-id> --append-notes 'constraint C4: Never run rm on $HOME. <- "don'\''t run `rm` on $HOME"'
+```
+
+The other note examples below show the text only; apply this rule to each.
+
+**Lane names** match `^[A-Za-z0-9._-]+$`, in `orchestrator lane=<name>` notes and `repo:<name>` labels alike. Otherwise the
+lane note (or label) is ignored, and the epic gets `orchestrator lane rejected: <reason>`.
+
 Integration commits are unsigned (`-c commit.gpgsign=false`) so an unattended run never waits on a signing prompt; the
 final summary gives the user the optional `git sign-unpushed` command for signing before a push.
 
@@ -72,7 +85,8 @@ epic notes hold `orchestrator base=`, so step 3 runs Resume).
    `bd update <epic-id> --append-notes "orchestrator base=<BASE> branch=<BRANCH>"`, then the same way
    `orchestrator concurrency=<n>` (wave step 8's value: 4 on lm-mstruble, 2 on MacStruble). Resume cannot rebuild it.
 6. Submodule paths, once: `git config -f <repo>/.gitmodules --get-regexp '\.path$'` (missing file = none).
-7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md):
+7. Saved workflows current, once per run (`<skill-dir>` is the directory of this SKILL.md; an interactive start always
+   re-runs it and ignores earlier `pass-carrying off` and `rotation skipped` notes, which belong to the run that wrote them):
    `cmp -s ~/.pi/workflows/saved/orchestrator_wave.js <skill-dir>/references/wave.js && cmp -s ~/.pi/workflows/saved/orchestrator_strong_pass.js <skill-dir>/references/strong-pass.js`.
    If the check fails, note `orchestrator pass-carrying off: saved workflows stale or missing`; pass-carrying is off for the whole run: wave step 7 is skipped, so wave step 8 never sets `args.strong`, the
    epic-end sweep covers every commit, and the summary's Strong passes line says "wave passes off: saved workflows
@@ -228,8 +242,10 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    `resumeFromRunId` gains nothing here.
 5. **Strong-pass pointer:** per lane, the last `orchestrator strong=<sha>` (main lane: without `lane=`; else `... lane=<name>`) note stands; commits it does not cover are counted
    by the trigger at the next wave boundary (step 7).
-6. **Run state:** read `orchestrator concurrency=<n>` (the wave `concurrency`), `orchestrator pass-carrying off: <reason>`
-   (pass-carrying stays off, for that lane if the note has `lane=`; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
+6. **Run state:** read `orchestrator concurrency=<n>` (the wave `concurrency`). Only when this session's kickoff has a valid
+   `rotated-at=` marker (the same run continuing), also read `orchestrator pass-carrying off: <reason>` (pass-carrying stays
+   off, for that lane if the note has `lane=`; skip Start step 7's check) and `rotation skipped: prefix too large` (never rotate).
+   An interactive start ignores both notes and runs Start step 7's check.
 
 ## 3. Epic-end sweep, then Audit
 
@@ -238,6 +254,8 @@ With no runnable candidates left, run the final deep gate **before** the audit, 
 `workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE, constraints: CONSTRAINTS } })`. Omit `constraints` when `CONSTRAINTS` is empty.
 Each reviewer checks the diff against every rule; a violation is an `important` finding naming the rule id (a fix ticket like any other).
 The result's `unknown` lists rule ids no reviewer could check — collect them for **Unchecked rules** in the summary.
+A reviewer in `missing` (no verdict after one rerun) adds an `important` finding `<reviewer> produced no verdict` to
+`blocking`, so a sweep with a missing reviewer is not clean.
 
 - Clean (no blocking findings) → proceed to Audit.
 - Blocking findings → one fix ticket per finding (critical first), run them through steps 1–13 of section 2 as a normal wave loop,

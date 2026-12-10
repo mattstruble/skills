@@ -437,3 +437,20 @@ test("SKILL.md passes the rules to the sweep and audit and has an Unchecked rule
   assert.ok(skill.includes("constraints: CONSTRAINTS } })` (omit `constraints` when empty)"));
   assert.ok(skill.includes("Unchecked rules: <ids> or none"));
 });
+
+test("strong-pass epic mode blocks on a reviewer with no verdict; wave mode keeps missing handling", async () => {
+  const h = harness();
+  h.agent = async (prompt, opts = {}) => {
+    if (opts.agentType === "security-reviewer") throw new Error("no verdict");
+    return { verdict: "LGTM", findings: [] };
+  };
+  const e = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0" }, h);
+  assert.deepEqual(e.missing, ["security-reviewer"]);
+  assert.deepEqual(e.blocking.map((f) => [f.severity, f.description]), [["important", "security-reviewer produced no verdict"]]);
+
+  const h2 = harness();
+  h2.agent = async () => { throw new Error("no verdict"); };
+  const w = await run("strong-pass.js", { integrationPath: "/repo", mode: "wave", since: "a" }, h2);
+  assert.deepEqual(w.missing, ["correctness-reviewer"]);
+  assert.deepEqual(w.blocking, []);
+});

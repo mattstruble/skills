@@ -22,12 +22,14 @@ export const meta = {
 // mode "epic": all four reviewers over `base..HEAD` — the final gate before the
 //   audit. Run it with background: false and fix what it finds before auditing.
 //
-// args: { integrationPath, mode: "wave"|"epic", since, head, base, covers }
+// args: { integrationPath, mode: "wave"|"epic", since, head, base, covers, constraints }
 //   integrationPath: the repo checkout on the working branch (absolute).
 //   since (wave): last strong-pass SHA, or the epic BASE for the first pass.
 //   head (wave, optional): SHA to review up to; defaults to HEAD resolved at review time.
 //   base (epic): the epic's BASE SHA.
 //   covers (wave, optional): ticket IDs landed since the last strong pass; only labels the reviewer. Non-arrays are ignored.
+//   constraints (optional): [{ id, rule }] epic rules; every reviewer checks the diff against each. A violation is an
+//   `important` finding naming the rule id; a rule no reviewer could check is listed in the result's `unknown`.
 
 const DEEP_TIER = "deep-reviewer";
 const REVIEWERS = ["correctness-reviewer", "failure-path-reviewer", "readability-reviewer", "security-reviewer"];
@@ -47,6 +49,7 @@ const verdictSchema = {
         required: ["severity", "description"],
       },
     },
+    unknown: { type: "array", items: { type: "string" } },
   },
   required: ["verdict", "findings"],
 };
@@ -78,8 +81,16 @@ const prompt =
       `Focus on this delta and on how it interacts with what landed before it; earlier waves' ground was already strong-passed — do not re-litigate it.\n` +
       `Cross-task consistency, integration seams, and anything the per-task fast reviewers could not see are exactly yours.`;
 
+const constraints = (Array.isArray(args?.constraints) ? args.constraints : []).filter((c) => c?.id && c?.rule).map((c) => ({ id: String(c.id), rule: String(c.rule) }));
+// Empty without rules, so the prompts stay unchanged.
+const rulesBlock = constraints.length
+  ? `\n\nRules for this epic — check the diff against each as a checklist item:\n${constraints.map((c) => `${c.id}: ${c.rule}`).join("\n")}\n` +
+    `A violated rule is an \`important\` finding whose description contains the rule id (for example "${constraints[0].id}"). ` +
+    `List in \`unknown\` the ids of rules you could not check from this diff; leave \`unknown\` empty otherwise.`
+  : "";
+
 const runOne = (reviewer) =>
-  agent(prompt, {
+  agent(prompt + rulesBlock, {
     agentType: reviewer,
     cwd: path,
     tier: DEEP_TIER,
@@ -93,16 +104,24 @@ const results = await parallel(reviewers.map((r) => () => runOne(r)));
 
 const findings = [];
 const missing = [];
+const checked = new Set();
 for (let i = 0; i < reviewers.length; i++) {
   const result = results[i] ?? (await runOne(reviewers[i])); // one re-run for a reviewer whose output never validated
   if (result === null) missing.push(reviewers[i]);
-  else for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
+  else {
+    for (const f of result.findings) findings.push({ ...f, reviewer: reviewers[i] });
+    const skipped = new Set(Array.isArray(result.unknown) ? result.unknown.map(String) : []);
+    for (const c of constraints) if (!skipped.has(c.id)) checked.add(c.id);
+  }
 }
+// A rule any reviewer checked is not unknown; with no verdicts at all, every rule is unchecked.
+const unknown = constraints.map((c) => c.id).filter((id) => !checked.has(id));
 
 return {
   mode,
   range,
   missing,
+  unknown,
   findings,
   blocking: findings.filter((f) => f.severity !== "suggestion"),
 };

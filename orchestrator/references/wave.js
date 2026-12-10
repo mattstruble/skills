@@ -201,6 +201,7 @@ const strongPromise = strongArgs
       since: strongArgs.since,
       head: strongArgs.head,
       ...(strongArgs.covers !== undefined ? { covers: strongArgs.covers } : {}),
+      ...(constraints.length ? { constraints } : {}),
     })
       .then((r) => {
         // strong-pass.js reports a reviewer that produced no verdict in `missing`; wave mode runs one, so that is an unreviewed range.

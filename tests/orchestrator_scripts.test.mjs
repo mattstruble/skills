@@ -12,7 +12,9 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 // Scripts use top-level await, return and `export const meta`: strip `export` and wrap in an async function.
 function load(file) {
   const src = readFileSync(join(REFS, file), "utf8").replace(/^export\s+/gm, "");
-  return new AsyncFunction("args", "agent", "parallel", "workflow", "log", src);
+  // audit.js calls the host's phase(); strong-pass.js declares its own `phase` const.
+  const params = file === "audit.js" ? ["phase"] : [];
+  return new AsyncFunction("args", "agent", "parallel", "workflow", "log", ...params, src);
 }
 
 const verdict = { verdict: "LGTM", findings: [] };
@@ -31,7 +33,7 @@ function harness({ workflowImpl } = {}) {
   return { calls, agent, parallel, workflow, log: () => {} };
 }
 
-const run = (file, args, h) => load(file)(args, h.agent, h.parallel, h.workflow, h.log);
+const run = (file, args, h) => load(file)(args, h.agent, h.parallel, h.workflow, h.log, () => {});
 
 const tasks = ["t1", "t2"].map((id) => ({
   id,
@@ -314,4 +316,108 @@ test("SKILL.md passes labels and no longer describes four fast reviewers", () =>
   assert.ok(skill.includes("branch, base, labels }"));
   assert.ok(skill.includes("review:security"));
   assert.ok(!/3[- ]of[- ]4/.test(skill));
+});
+
+const rules = [
+  { id: "C2", rule: "Do not edit uv.lock files of other packages." },
+  { id: "C3", rule: "Keep existing public names." },
+];
+const deepCalls = (h) => h.calls.filter((c) => c.kind === "agent" && c.opts.schema);
+
+test("strong-pass epic mode adds every constraint to each reviewer prompt and names the important-finding rule", async () => {
+  const h = harness();
+  await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0", constraints: rules }, h);
+  const calls = deepCalls(h);
+  assert.equal(calls.length, 4);
+  for (const c of calls) {
+    for (const r of rules) assert.ok(c.prompt.includes(`${r.id}: ${r.rule}`));
+    assert.ok(c.prompt.includes("`important` finding"));
+    assert.ok(c.prompt.includes("rule id"));
+  }
+});
+
+test("strong-pass wave mode gets the rules too", async () => {
+  const h = harness();
+  await run("strong-pass.js", { integrationPath: "/repo", mode: "wave", since: "a", constraints: rules }, h);
+  assert.ok(deepCalls(h)[0].prompt.includes("C3: Keep existing public names."));
+});
+
+test("strong-pass result merges unknown lists; a rule any reviewer checked is not unknown", async () => {
+  const unknownBy = {
+    "correctness-reviewer": ["C2", "C3"],
+    "failure-path-reviewer": ["C2"],
+    "readability-reviewer": ["C2", "C3"],
+    "security-reviewer": ["C2", "C9"],
+  };
+  const h = harness();
+  h.agent = async (prompt, opts = {}) => ({ verdict: "LGTM", findings: [], unknown: unknownBy[opts.agentType] });
+  const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0", constraints: rules }, h);
+  assert.deepEqual(out.unknown, ["C2"]);
+});
+
+test("strong-pass without constraints: same prompts as before, empty unknown", async () => {
+  const h = harness();
+  const out = await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0" }, h);
+  assert.deepEqual(out.unknown, []);
+  for (const c of deepCalls(h)) assert.ok(!c.prompt.includes("Rules for this epic"));
+  assert.ok(deepCalls(h)[0].prompt.endsWith("be thorough in your own domain."));
+  const h2 = harness();
+  await run("strong-pass.js", { integrationPath: "/repo", mode: "epic", base: "b0", constraints: [] }, h2);
+  assert.deepEqual(deepCalls(h2).map((c) => c.prompt), deepCalls(h).map((c) => c.prompt));
+});
+
+test("wave forwards constraints to the nested strong pass only when present; fast reviewers never get them", async () => {
+  const h = harness();
+  await run("wave.js", { tasks, strong, constraints: rules }, h);
+  const wf = h.calls.find((c) => c.kind === "workflow");
+  assert.deepEqual(wf.args.constraints, rules);
+  for (const c of deepCalls(h)) {
+    assert.ok(!c.prompt.includes("Rules for this epic"));
+    for (const r of rules) assert.ok(!c.prompt.includes(r.rule));
+  }
+  const h2 = harness();
+  await run("wave.js", { tasks, strong, constraints: [] }, h2);
+  assert.ok(!("constraints" in h2.calls.find((c) => c.kind === "workflow").args));
+});
+
+const auditArgs = { integrationPath: "/repo", base: "b0", tickets: [{ id: "t1", title: "T", acceptance: "a", verify: "" }], epic: { id: "e1", description: "d" } };
+const epicCall = (h) => h.calls.find((c) => c.opts.agentType === "epic-auditor");
+
+test("audit gives the epic auditor the rules and returns unknown", async () => {
+  const h = harness();
+  h.agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    return opts.agentType === "epic-auditor" ? { missing: [], outOfScope: [], contradicted: [], unknown: ["C3", "C7"] } : { verdict: "met", evidence: "e" };
+  };
+  const out = await run("audit.js", { ...auditArgs, constraints: rules }, h);
+  const p = epicCall(h).prompt;
+  for (const r of rules) assert.ok(p.includes(`${r.id}: ${r.rule}`));
+  assert.ok(p.includes("`important` finding") && p.includes("rule id"));
+  assert.ok(!h.calls.find((c) => c.opts.agentType === "ticket-auditor").prompt.includes("Rules for this epic"));
+  assert.deepEqual(out.unknown, ["C3"]);
+});
+
+test("audit without a verdict marks every rule unknown; without constraints prompt is unchanged", async () => {
+  const h = harness();
+  h.agent = async (prompt, opts = {}) => {
+    h.calls.push({ kind: "agent", prompt, opts });
+    if (opts.agentType === "epic-auditor") throw new Error("down");
+    return { verdict: "met", evidence: "e" };
+  };
+  const out = await run("audit.js", { ...auditArgs, constraints: rules }, h);
+  assert.deepEqual(out.unknown, ["C2", "C3"]);
+  assert.equal(out.epic, null);
+
+  const plain = harness();
+  const o2 = await run("audit.js", auditArgs, plain);
+  assert.deepEqual(o2.unknown, []);
+  assert.ok(!epicCall(plain).prompt.includes("Rules for this epic"));
+  assert.ok(epicCall(plain).prompt.endsWith("- t1: T"));
+});
+
+test("SKILL.md passes the rules to the sweep and audit and has an Unchecked rules line", () => {
+  const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
+  assert.ok(skill.includes('mode: "epic", base: BASE, constraints: CONSTRAINTS'));
+  assert.ok(skill.includes("constraints: CONSTRAINTS } })` (omit `constraints` when empty)"));
+  assert.ok(skill.includes("Unchecked rules: <ids> or none"));
 });

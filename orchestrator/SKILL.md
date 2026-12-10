@@ -72,6 +72,7 @@ final summary gives the user the optional `git sign-unpushed` command for signin
      `constraint C3 replaces C1: Change only code this epic adds, and keep existing public names. <- "only public names"` give
      `[{id:"C2", rule:"Do not edit uv.lock files of other packages."}, {id:"C3", rule:"Change only code this epic adds, and keep existing public names."}]`.
      Pass it as `args.constraints` to every `orchestrator_wave` call; `wave.js` lists it in each coder prompt under "Rules for this epic".
+     Also pass it as `args.constraints` to the epic-end `orchestrator_strong_pass` and `orchestrator_audit` calls (section 3); the wave's fast reviewers never see it.
    - `orchestrator lane=<name> path=<abs path> base=<sha> branch=<branch>` notes give the lanes (see Layout). Run Start steps 2 and 6 in each lane's `path` too.
    - `intent: <short paragraph>` is context for you; do not pass it on.
 
@@ -200,7 +201,9 @@ the current branch and note `orchestrator branch=<BRANCH>`).
 
 With no runnable candidates left, run the final deep gate **before** the audit, once per lane (that lane's `<repo>` and `BASE`):
 
-`workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE } })`.
+`workflow({ name: "orchestrator_strong_pass", background: false, args: { integrationPath: <repo>, mode: "epic", base: BASE, constraints: CONSTRAINTS } })`. Omit `constraints` when `CONSTRAINTS` is empty.
+Each reviewer checks the diff against every rule; a violation is an `important` finding naming the rule id (a fix ticket like any other).
+The result's `unknown` lists rule ids no reviewer could check — collect them for **Unchecked rules** in the summary.
 
 - Clean (no blocking findings) → proceed to Audit.
 - Blocking findings → one fix ticket per finding (critical first), run them through steps 1–13 of section 2 as a normal wave loop,
@@ -208,12 +211,13 @@ With no runnable candidates left, run the final deep gate **before** the audit, 
   instead of grinding — they decide fix-vs-accept.
 
 Then, once per lane, `workflow({ name: "orchestrator_audit", background: false, args: { integrationPath: <repo>, base: BASE, tickets: [landed
-tickets: { id, title, acceptance, verify }], epic: { id, description, planPath } } })` — tickets = those noted
+tickets: { id, title, acceptance, verify }], epic: { id, description, planPath }, constraints: CONSTRAINTS } })` (omit `constraints` when empty) — tickets = those noted
 `landed <id>` on the epic, for that lane's tickets.
 
 - A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes "audit: <evidence>"`). Report it; do not re-run.
 - A ticket `unknown` or `epic: null`: the auditor produced no verdict — report it as unaudited; never reopen for it.
-- Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix.
+- Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix. A `contradicted` item naming a rule id is a violated epic rule; report it as such.
+- `unknown` (top-level, rule ids the auditor could not check; all ids when the epic verdict is `null`): **Unchecked rules** = the ids in both this list and the sweep's `unknown` (a rule either one checked is checked). Report them; never block on them.
 
 ## 4. Summary
 
@@ -231,6 +235,7 @@ Set aside: <id — submodule path / human task / external repo without lane>
 Needs approval: <ticket — action that was denied or deferred, from child reports and denied integration commands>
 Strong passes: <N> wave passes run, <M> boundaries skipped by the threshold (waves = `wave started:` note groups, minus `orchestrator strong=` and `orchestrator strong failed:` notes), epic sweep <clean | N blocking fixed | unresolved after 2 rounds>
 Epic audit: missing [...], out of scope [...], contradicted [...]
+Unchecked rules: <ids> or none
 
 Review:  git diff origin/<branch>   (or git log --stat <BASE>..HEAD; each commit body carries its review summary)
 Undo:    git reset --keep <BASE>   (per lane: run in its path with its base)

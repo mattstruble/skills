@@ -4,9 +4,12 @@ export const meta = {
   phases: [{ title: "Tickets" }, { title: "Epic" }],
 };
 
-// args: { integrationPath, base, tickets: [{ id, title, acceptance, verify }], epic: { id, description, planPath } }
+// args: { integrationPath, base, tickets: [{ id, title, acceptance, verify }], epic: { id, description, planPath }, constraints?: [{ id, rule }] }
+// constraints go to the epic auditor only: a violated rule is an `important` contradicted entry naming the rule id;
+// rule ids the auditor could not check (or all of them when it returned no verdict) come back in `unknown`.
 const { integrationPath, base, tickets = [], epic } = args ?? {};
 if (!integrationPath || !base || !epic) throw new Error("audit.js: integrationPath, base and epic are required");
+const constraints = (Array.isArray(args?.constraints) ? args.constraints : []).filter((c) => c?.id && c?.rule).map((c) => ({ id: String(c.id), rule: String(c.rule) }));
 
 const ticketSchema = {
   type: "object",
@@ -23,6 +26,7 @@ const epicSchema = {
     missing: { type: "array", items: gap },
     outOfScope: { type: "array", items: gap },
     contradicted: { type: "array", items: gap },
+    unknown: { type: "array", items: { type: "string" } },
   },
   required: ["missing", "outOfScope", "contradicted"],
 };
@@ -49,12 +53,23 @@ const epicResult = await agent(
     `Epic description:\n${epic.description}`,
     epic.planPath ? `Plan document: ${epic.planPath}` : "No plan document is linked; audit against the epic description and tickets only.",
     `Tickets:\n${tickets.map((t) => `- ${t.id}: ${t.title}`).join("\n")}`,
+    ...(constraints.length
+      ? [
+          `Rules for this epic — check the diff against each as a checklist item:\n${constraints.map((c) => `${c.id}: ${c.rule}`).join("\n")}\n` +
+            `A violated rule is an \`important\` finding: add a \`contradicted\` entry whose item contains the rule id (for example "${constraints[0].id}"). ` +
+            `List in \`unknown\` the ids of rules you could not check from this diff; leave \`unknown\` empty otherwise.`,
+        ]
+      : []),
   ].join("\n\n"),
   { agentType: "epic-auditor", cwd: integrationPath, tier: "epic-auditor", schema: epicSchema, label: `epic-audit:${epic.id}` },
 ).catch(() => null);
+
+const skipped = new Set(Array.isArray(epicResult?.unknown) ? epicResult.unknown.map(String) : []);
+const unknown = constraints.map((c) => c.id).filter((id) => !epicResult || skipped.has(id));
 
 // null = the auditor produced no verdict: missing coverage, never a negative finding.
 return {
   tickets: tickets.map((t, i) => ({ ticketId: t.id, ...(ticketResults[i] ?? { verdict: "unknown", evidence: "auditor returned no verdict" }) })),
   epic: epicResult ?? null,
+  unknown,
 };

@@ -212,7 +212,14 @@ closes, run the **fog graduation protocol**:
    - If the entry is still too fuzzy to ticket, leave it as fog. You may sharpen
      its wording if the just-closed ticket made the question clearer.
 
-3. **Update the map's `updated:` date** and commit.
+3. **Refresh the handoff brief when implementation tickets graduate.** If this
+   session graduated or created untagged implementation tickets, run **Handoff
+   Brief** steps 1-3 on this session before ending it. Number new rules from the
+   next unused `C<n>` in the epic notes, write edits as `replaces` notes, and skip
+   notes that are already present. Rules the user stated while graduating the fog
+   exist only in this session until they are written onto the epic.
+
+4. **Update the map's `updated:` date** and commit.
 
 The map body is a living document. Decisions so far grows; Not yet specified
 shrinks. Out of scope never shrinks — consciously excluded work stays excluded.
@@ -369,7 +376,8 @@ no work begins.
      `[prototype]` tickets, which the orchestrator sets aside. Write the notes, then
      point the user to working the frontier across sessions (Foggy step 7). Suggest
      `/skill:orchestrator <epic-id>` only once the epic has untagged implementation
-     tickets.
+     tickets and steps 1-3 have been re-run on the session that graduated them (Fog
+     Graduation Protocol step 3).
 
 ---
 

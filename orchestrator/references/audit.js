@@ -44,7 +44,7 @@ const ticketResults = await parallel(
         `Acceptance criteria:\n${t.acceptance}`,
         t.verify ? `Verification command: ${t.verify}` : "Verification command: (none given)",
       ].join("\n\n"),
-      { agentType: "ticket-auditor", cwd: integrationPath, tier: "ticket-auditor", schema: ticketSchema, label: `ticket-audit:${t.id}` },
+      { agentType: "ticket-auditor", cwd: integrationPath, tier: "ticket-auditor", schema: ticketSchema, label: `ticket-auditor:${t.id}` },
     ).catch(() => null),
   ),
 );
@@ -70,7 +70,7 @@ const epicResult = await agent(
         ]
       : []),
   ].join("\n\n"),
-  { agentType: "epic-auditor", cwd: integrationPath, tier: "epic-auditor", schema: epicSchema, label: `epic-audit:${epic.id}` },
+  { agentType: "epic-auditor", cwd: integrationPath, tier: "epic-auditor", schema: epicSchema, label: `epic-auditor:${epic.id}` },
 ).catch(() => null);
 
 // A missing verdict, or one whose `unknown` is absent or not an array, leaves every rule unchecked.

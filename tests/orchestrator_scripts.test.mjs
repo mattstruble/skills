@@ -487,6 +487,14 @@ test("audit with a lane arg scopes the epic auditor to the lane's tickets", asyn
   assert.ok(!epicCall(plain).prompt.includes("out of view"));
 });
 
+test("audit labels every agent <agentType>:<id> so the skill-router role table applies", async () => {
+  const h = harness();
+  await run("audit.js", auditArgs, h);
+  const agents = h.calls.filter((c) => c.kind === "agent");
+  assert.deepEqual(agents.map((c) => c.opts.label), ["ticket-auditor:t1", "epic-auditor:e1"]);
+  for (const c of agents) assert.equal(c.opts.label.split(":")[0], c.opts.agentType);
+});
+
 test("SKILL.md passes the rules to the sweep and audit and has an Unchecked rules line", () => {
   const skill = readFileSync(join(REFS, "..", "SKILL.md"), "utf8");
   assert.ok(skill.includes('mode: "epic", base: BASE, constraints: CONSTRAINTS'));

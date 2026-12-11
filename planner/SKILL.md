@@ -188,7 +188,8 @@ Present the map and frontier to the user:
 
 Then stop. The user approves the map before any ticket is claimed or any work
 begins. If they request changes, revise and re-present. Don't start executing
-until you hear an explicit yes.
+until you hear an explicit yes. After the yes, write the handoff brief (see
+**Handoff Brief**).
 
 ---
 
@@ -296,7 +297,57 @@ Present the task graph to the user:
 
 Then stop. The user approves the graph before any ticket is claimed or any work
 begins. If they request changes, revise and re-present. Don't start executing
-until you hear an explicit yes.
+until you hear an explicit yes. After the yes, write the handoff brief (see
+**Handoff Brief**).
+
+---
+
+## Handoff Brief
+
+Rules the user states during brainstorming and planning exist only in this session.
+After the user approves the graph, write them onto the epic so every child ticket
+sees them. Do these steps in order. They write notes only; no ticket is claimed and
+no work begins.
+
+1. **Extract.** Run the `constraint-extractor` agent on this session's own session
+   file. It takes the session file path, runs
+   `~/.pi/agent/scripts/session-user-messages.py` on it, and returns a verified JSON
+   list of `{rule, quote, session, timestamp}`. An entry with `needs_context: true`
+   is a short approval such as "yes, do that"; its rule is only as clear as the
+   proposal it approved.
+2. **Review with the user.** Present each proposed rule with its quote. For each
+   `needs_context` entry, also show the proposal the user approved. The user
+   approves, edits, or removes each rule. Use the rule text as the user left it.
+3. **Write the brief** onto the epic with `bd update <epic-id> --append-notes '<note>'`
+   (never `--notes`, which refuses to overwrite existing notes). One call per note,
+   in these formats:
+   - `constraint C<n>: <rule> <- "<quote>"` adds rule `C<n>`. Number rules from `C1`
+     in the order the user approved them.
+   - `constraint C<m> replaces C<n>: <rule> <- "<quote>"` adds rule `C<m>` and removes
+     rule `C<n>`. Use it when the user edits a rule that an earlier note already wrote.
+   - `intent: <short paragraph>` states what the epic is for and what done looks like,
+     in the user's terms. It is context for the orchestrator and is not passed on.
+
+   Worked example. These notes:
+   `constraint C1: Change only code this epic adds. <- "only updating the code that we're adding"`,
+   `constraint C2: Do not edit uv.lock files of other packages. <- "I don't think the uvlocks ... needed to be updated"`,
+   `constraint C3 replaces C1: Change only code this epic adds, and keep existing public names. <- "only public names"`
+   give the rule list
+   `[{id:"C2", rule:"Do not edit uv.lock files of other packages."}, {id:"C3", rule:"Change only code this epic adds, and keep existing public names."}]`.
+
+   The planner writes no constraint note that the user did not approve. A rule the
+   user removed, or never saw, is not written.
+
+   **Quoting notes.** Any note that carries user or label text (a constraint quote, a
+   lane or repo name, an error message) is passed as a single-quoted argument, with
+   each embedded single quote written as `'\''`. Double-quoted text would run
+   backticks and `$(...)` as shell. Example: the user said ``don't run `rm` on $HOME``, so
+
+   ```bash
+   bd update <epic-id> --append-notes 'constraint C4: Never run rm on $HOME. <- "don'\''t run `rm` on $HOME"'
+   ```
+4. **Hand off.** Tell the user to start `/skill:orchestrator <epic-id>` in a new
+   session. Do not start the orchestrator from this session.
 
 ---
 
@@ -311,6 +362,9 @@ until you hear an explicit yes.
   `$`, backticks, or `"` inside the title text.
 - `bd create '<[type] title>' --parent <id>` — create a ticket under the parent
 - `bd dep add <id> --needs <blocker-id>` — wire a blocking edge
+- `bd label add <id> review:security` — label every ticket that touches auth, secrets,
+  permissions, or network paths. The orchestrator's fast tier adds the security reviewer
+  for labeled tickets. Label at creation time or before the graph is presented.
 - `bd ready <id>` — mark the frontier tickets as ready after approval
 - `bd update <id> --claim` — claim before any work starts (done by the executor, not the planner)
 

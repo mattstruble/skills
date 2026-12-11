@@ -315,14 +315,29 @@ no work begins.
    list of `{rule, quote, session, timestamp}`. An entry with `needs_context: true`
    is a short approval such as "yes, do that"; its rule is only as clear as the
    proposal it approved.
+   - **Find the session file.** pi stores sessions as JSONL files under
+     `~/.pi/agent/sessions/`, one directory per working directory, named like
+     `--Users-name-project--`. Use the file for this session in the directory of the
+     current working directory. When you cannot identify your own file with
+     certainty (for example, several recent files in the directory), ask the user to
+     confirm the path before you run the extractor.
+   - **Check the script.** Confirm that `~/.pi/agent/scripts/session-user-messages.py`
+     exists before you run the extractor.
+   - **Empty or failed extraction.** When the script is missing, the extractor fails,
+     or the result is `[]`, tell the user. Let them dictate the rules by hand (each
+     with the words they said) before you write the brief. Never hand off silently
+     with zero rules. Zero rules is valid only when the user confirms there are none.
 2. **Review with the user.** Present each proposed rule with its quote. For each
    `needs_context` entry, also show the proposal the user approved. The user
    approves, edits, or removes each rule. Use the rule text as the user left it.
-3. **Write the brief** onto the epic with `bd update <epic-id> --append-notes '<note>'`
+3. **Write the brief.** First read the epic notes with `bd show <epic-id>`. Then
+   write onto the epic with `bd update <epic-id> --append-notes '<note>'`
    (never `--notes`, which refuses to overwrite existing notes). One call per note,
    in these formats:
-   - `constraint C<n>: <rule> <- "<quote>"` adds rule `C<n>`. Number rules from `C1`
-     in the order the user approved them.
+   - `constraint C<n>: <rule> <- "<quote>"` adds rule `C<n>`. Number new rules from
+     the next unused `C<n>` in the epic notes (`C1` when there are none), in the
+     order the user approved them. On a retry (for example after a partial write),
+     skip notes that are already present.
    - `constraint C<m> replaces C<n>: <rule> <- "<quote>"` adds rule `C<m>` and removes
      rule `C<n>`. Use it when the user edits a rule that an earlier note already wrote.
    - `intent: <short paragraph>` states what the epic is for and what done looks like,
@@ -346,8 +361,15 @@ no work begins.
    ```bash
    bd update <epic-id> --append-notes 'constraint C4: Never run rm on $HOME. <- "don'\''t run `rm` on $HOME"'
    ```
-4. **Hand off.** Tell the user to start `/skill:orchestrator <epic-id>` in a new
-   session. Do not start the orchestrator from this session.
+4. **Hand off.** The next step depends on the path. Do not start the orchestrator
+   from this session.
+   - **Simple Path:** tell the user to start `/skill:orchestrator <epic-id>` in a new
+     session.
+   - **Foggy Path:** the frontier holds only `[research]`, `[brainstorming]` and
+     `[prototype]` tickets, which the orchestrator sets aside. Write the notes, then
+     point the user to working the frontier across sessions (Foggy step 7). Suggest
+     `/skill:orchestrator <epic-id>` only once the epic has untagged implementation
+     tickets.
 
 ---
 
@@ -362,8 +384,10 @@ no work begins.
   `$`, backticks, or `"` inside the title text.
 - `bd create '<[type] title>' --parent <id>` — create a ticket under the parent
 - `bd dep add <id> --needs <blocker-id>` — wire a blocking edge
-- `bd label add <id> review:security` — label every ticket that touches auth, secrets,
-  permissions, or network paths. The orchestrator's fast tier adds the security reviewer
+- `bd label add <id> review:security` — label every ticket whose
+  title, description or named files touch authentication, authorization, secrets or
+  credentials, permissions, shell or command construction, deserialization, or
+  network paths. The orchestrator's fast tier adds the security reviewer
   for labeled tickets. Label at creation time or before the graph is presented.
 - `bd ready <id>` — mark the frontier tickets as ready after approval
 - `bd update <id> --claim` — claim before any work starts (done by the executor, not the planner)

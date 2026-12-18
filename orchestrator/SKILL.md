@@ -30,7 +30,7 @@ is final: do not work around it; record it with
 | Wave script | saved workflow `orchestrator_wave` (source: `references/wave.js`) |
 | Strong-pass script | saved workflow `orchestrator_strong_pass` (source: `references/strong-pass.js`) — wave mode (delta, folded into `orchestrator_wave` via `args.strong`) and epic mode (final gate) |
 | Audit script | saved workflow `orchestrator_audit` (source: `references/audit.js`) |
-| Agent profiles | `coder`, `correctness-reviewer`, `failure-path-reviewer`, `readability-reviewer`, `security-reviewer`, `ticket-auditor`, `epic-auditor` |
+| Agent profiles | `coder`, `correctness-reviewer`, `failure-path-reviewer`, `readability-reviewer`, `security-reviewer`, `epic-auditor` |
 | Model tiers | from the host's model map: `coder` and `deep-reviewer` on the strong model, `fast-reviewer` on the fast parallel model. The scripts pin tiers by name; never pin a model inline |
 
 **Lanes.** An epic may span repos. The main repo is the main lane. A note
@@ -268,7 +268,8 @@ the current branch and note `orchestrator branch=<BRANCH>`).
 2. **Set-aside list:** rebuild it from notes — tickets whose notes contain `stuck:`, `edits submodule` or `edits external repo <name>; no lane` stay set aside
    and are not noted again. A `no lane` ticket whose lane note has since appeared is a normal candidate again.
 3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C '<repo>' log --format=%s '<BASE>..HEAD'` (the ticket's lane)
-   already landed → `bd close` it and note `landed <id> <short sha> lane=<name>` (main lane: `landed <id> <short sha>`) on the epic. The ticket audit re-runs its verification.
+   already landed (cherry-picked before the session ran verify) → run `cd '<repo>' && <verify>` first. Pass → `bd close` it and note `landed <id> <short sha> lane=<name>` (main lane: `landed <id> <short sha>`) on the epic.
+   Fail → leave it open, note `stuck: landed unverified, verify failed: <output>` on the ticket, and report it; never reset.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
 5. **Strong-pass pointer:** per lane, the last valid `orchestrator strong=<sha>` (main lane: without `lane=`; else `... lane=<name>`) note stands; commits it does not cover are counted
@@ -305,9 +306,8 @@ tickets: { id, title, acceptance, verify }], epic: { id, description, planPath }
 `landed <id>` on the epic, for that lane's tickets. Pass `lane` for every lane, the main lane included, whenever the epic has lane notes (`name` = `main` for the main lane;
 `tickets` = that lane's tickets, landed or not); omit it for a single-repo epic. The epic auditor then judges only that lane's tickets and treats other plan items as out of view, not missing.
 
-- A ticket `not-met`: reopen it (`bd update <id> --status open --append-notes 'audit: <evidence>'`). Report it; do not re-run.
-- A ticket `unknown` or `epic: null`: the auditor produced no verdict — report it as unaudited; never reopen for it.
-- Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix. A `contradicted` item naming a rule id is a violated epic rule; report it as such.
+- `epic: null`: the auditor produced no verdict — report the epic as unaudited.
+- Epic `missing` / `outOfScope` / `contradicted`: report; never auto-fix or reopen. A `contradicted` item naming a rule id is a violated epic rule; one naming a ticket id is drift in that landed ticket's acceptance criteria. Report both as such.
 - `unknown` (top-level, rule ids the auditor could not check; all ids when the epic verdict is `null`): **Unchecked rules** = the ids unknown in every lane's sweep and audit `unknown` lists (a rule checked by any lane's sweep or audit counts as checked). Report them; never block on them.
 
 ## 4. Summary
@@ -317,9 +317,9 @@ The work is already on the working branch. End with:
 ```
 Epic <id> — <N> waves, <M> commits on <branch> since <BASE>
 
-| Commit | Ticket | Title | Reviews | Verification | Audit |
-|---|---|---|---|---|---|
-| <sha> | <id> | <title> | pass (retries: n; missing: reviewer?) | pass | met / not-met / unknown |
+| Commit | Ticket | Title | Reviews | Verification |
+|---|---|---|---|---|
+| <sha> | <id> | <title> | pass (retries: n; missing: reviewer?) | pass |
 
 Stuck: <id — last failure summary>
 Set aside: <id — submodule path / human task / external repo without lane>

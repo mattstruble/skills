@@ -442,7 +442,6 @@ test("audit gives the epic auditor the rules and returns unknown", async () => {
   const p = epicCall(h).prompt;
   for (const r of rules) assert.ok(p.includes(`${r.id}: ${r.rule}`));
   assert.ok(p.includes("`important` finding") && p.includes("rule id"));
-  assert.ok(!h.calls.find((c) => c.opts.agentType === "ticket-auditor").prompt.includes("Rules for this epic"));
   assert.deepEqual(out.unknown, ["C3"]);
 });
 
@@ -473,7 +472,18 @@ test("audit without a verdict marks every rule unknown; without constraints prom
   const o2 = await run("audit.js", auditArgs, plain);
   assert.deepEqual(o2.unknown, []);
   assert.ok(!epicCall(plain).prompt.includes("Rules for this epic"));
-  assert.ok(epicCall(plain).prompt.endsWith("- t1: T"));
+  assert.ok(!epicCall(plain).prompt.includes("lane `"));
+});
+
+test("audit makes one epic-auditor call and its prompt carries each ticket's acceptance text", async () => {
+  const h = harness();
+  const tickets = [{ id: "t1", title: "T", acceptance: "ACC-one", verify: "" }, { id: "t2", title: "U", acceptance: "ACC-two", verify: "x" }];
+  const out = await run("audit.js", { ...auditArgs, tickets }, h);
+  const agents = h.calls.filter((c) => c.kind === "agent");
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].opts.agentType, "epic-auditor");
+  for (const t of tickets) assert.ok(agents[0].prompt.includes(t.acceptance));
+  assert.ok(!("tickets" in out));
 });
 
 test("audit with a lane arg scopes the epic auditor to the lane's tickets", async () => {
@@ -491,7 +501,7 @@ test("audit labels every agent <agentType>:<id> so the skill-router role table a
   const h = harness();
   await run("audit.js", auditArgs, h);
   const agents = h.calls.filter((c) => c.kind === "agent");
-  assert.deepEqual(agents.map((c) => c.opts.label), ["ticket-auditor:t1", "epic-auditor:e1"]);
+  assert.deepEqual(agents.map((c) => c.opts.label), ["epic-auditor:e1"]);
   for (const c of agents) assert.equal(c.opts.label.split(":")[0], c.opts.agentType);
 });
 

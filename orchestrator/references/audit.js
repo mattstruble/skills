@@ -32,7 +32,7 @@ const epicResult = await agent(
     `Epic ${epic.id}. Audit \`git log --stat ${base}..HEAD\` and \`git diff ${base}..HEAD\` in your working directory against the plan.`,
     `Epic description:\n${epic.description}`,
     epic.planPath ? `Plan document: ${epic.planPath}` : "No plan document is linked; audit against the epic description and tickets only.",
-    `Tickets:\n${tickets.map((t) => `- ${t.id}: ${t.title}\n  Acceptance: ${t.acceptance}`).join("\n")}`,
+    `Tickets:\n${tickets.map((t) => `- ${t.id}: ${t.title}\n  Acceptance: ${(t.acceptance ?? "(none given)").replace(/\n/g, "\n    ")}`).join("\n")}`,
     `A landed ticket whose acceptance criterion no longer holds on the integrated tree is a \`contradicted\` entry whose item names the ticket id. ` +
       `A criterion a later ticket changed on purpose is explained in the evidence, not flagged. Judge from the diff and the code; do not re-run every verification command.`,
     ...(lane

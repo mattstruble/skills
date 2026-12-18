@@ -486,6 +486,15 @@ test("audit makes one epic-auditor call and its prompt carries each ticket's acc
   assert.ok(!("tickets" in out));
 });
 
+test("audit prompt defaults a missing acceptance and indents multi-line acceptance", async () => {
+  const h = harness();
+  const tickets = [{ id: "t1", title: "T", verify: "" }, { id: "t2", title: "U", acceptance: "line1\nline2", verify: "" }];
+  await run("audit.js", { ...auditArgs, tickets }, h);
+  const p = epicCall(h).prompt;
+  assert.ok(p.includes("Acceptance: (none given)") && !p.includes("undefined"));
+  assert.ok(p.includes("Acceptance: line1\n    line2"));
+});
+
 test("audit with a lane arg scopes the epic auditor to the lane's tickets", async () => {
   const h = harness();
   await run("audit.js", { ...auditArgs, lane: { name: "api", tickets: ["t1"] } }, h);

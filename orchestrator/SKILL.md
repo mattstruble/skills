@@ -269,7 +269,9 @@ the current branch and note `orchestrator branch=<BRANCH>`).
    and are not noted again. A `no lane` ticket whose lane note has since appeared is a normal candidate again.
 3. **Landed:** an in-progress ticket whose `wave started: <subject>` note is in `git -C '<repo>' log --format=%s '<BASE>..HEAD'` (the ticket's lane)
    already landed (cherry-picked before the session ran verify) → run `cd '<repo>' && <verify>` first. Pass → `bd close` it and note `landed <id> <short sha> lane=<name>` (main lane: `landed <id> <short sha>`) on the epic.
-   Fail → leave it open, note `stuck: landed unverified, verify failed: <output>` on the ticket, and report it; never reset.
+   An empty verify counts as a pass.
+   Fail → do not close; leave it in progress (do not change its status), note `stuck: landed unverified, verify failed: <one-line failure summary>` on the ticket,
+   add it to the set-aside list, and report it; never reset.
 4. **Everything else in progress** returns to the candidate queue. Coder threads are not journaled, so
    `resumeFromRunId` gains nothing here.
 5. **Strong-pass pointer:** per lane, the last valid `orchestrator strong=<sha>` (main lane: without `lane=`; else `... lane=<name>`) note stands; commits it does not cover are counted

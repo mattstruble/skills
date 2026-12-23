@@ -194,6 +194,15 @@ see `python-design` for mechanics. See `references/type-driven-design.md`
 for depth and `references/engineering-judgment.md` "Validate Fully at Load"
 for the related frontier-of-uncertainty principle.
 
+**Assert internal invariants.** Parsing guards the boundary; assertions guard
+what types can't cheaply express inside it -- a loop invariant, a state
+machine that can't reach this branch, a postcondition your own code just
+established. An assertion is an invariant written down where it can fail
+loudly, instead of a comment that can drift. Keep assertions free of side
+effects. Runtimes can strip them (`python -O`, release builds), so if the data
+came from outside the unit or the check must survive in production, raise an
+explicit exception instead.
+
 **Locality of Behavior**: The behavior of a code unit should be obvious by
 looking only at that unit. When you have to chase through five files to
 understand what a single function does, the behavior has been spread too thin.
@@ -319,6 +328,27 @@ rejection, load shedding at the entry point) preserves everything else and
 gives the caller a chance to respond — log it, retry later, return a 503,
 or route to a fallback.
 
+**Bound every wait and retry.** The same honesty applies to time. Retry
+loops, polls, `while True` waits and recursive walks over external data need
+an explicit cap -- deadline, attempts or depth -- that the caller can tune,
+and hitting it must raise, never `break` silently or return partial results.
+The call inside the loop needs its own timeout too. Iteration over finite
+in-memory data needs no cap. An unbounded retry is an unbounded queue spread
+over time.
+
+```
+# Before: hangs forever if the job never finishes
+while not job.done():
+    sleep(5)
+
+# After: the cap is explicit and so is the failure
+deadline = time.monotonic() + timeout
+while not job.done():
+    if time.monotonic() > deadline:
+        raise TimeoutError(f"job {job.id} not done after {timeout}s")
+    sleep(poll_interval)
+```
+
 > For the structural mechanisms that implement this principle — bounded
 > mailboxes, ring buffers, back-pressure propagation, supervision trees — see
 > `concurrency-design`. This section covers the design principle; that skill
@@ -343,17 +373,22 @@ When reviewing code or making design decisions:
 11. **Does every line carry information?** (Conciseness)
 12. **If I'm breaking a convention, did I say why?** (Comment when breaking a convention)
 13. **Do I actually understand what this does at runtime, or am I papering over it?** (Engineering Judgment)
-14. **Are my queues and pools bounded? Does the caller see rejection explicitly?** (Bounded Resources as API Honesty)
+14. **Are my queues, pools and retry/poll loops bounded? Does the caller see rejection explicitly?** (Bounded Resources as API Honesty)
 15. **Does this function return a refined type, or does it validate and discard the proof?** (Parse, Don't Validate)
 16. **Can a caller understand correct usage from the signature alone, without reading the body?** (Affordances — Design Lenses)
 17. **What mental model does this interface present to a new caller? Is it accurate?** (Conceptual Model — Design Lenses)
 18. **Do names lead a new engineer to the right place on the first try?** (Information Scent — Design Lenses)
 19. **Can a competent engineer hold this interface in working memory in one sitting?** (Cognitive Load — Design Lenses)
+20. **Are the invariants I'm relying on asserted, or only assumed?** (Assert internal invariants)
 
 These are lenses, not laws. They sometimes conflict -- minimalism might suggest
 fewer types while thoroughness demands explicit error handling. Use judgment.
 The goal is software that is genuinely useful, easy to understand, and
 respectful of the humans who interact with it.
+
+When a principle can be checked by a tool -- a type checker, a linter,
+warnings-as-errors -- enforce it there rather than relying on review; a rule
+people must remember is a rule that erodes.
 
 ---
 
